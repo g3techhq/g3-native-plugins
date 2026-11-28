@@ -9,7 +9,7 @@ publish = false
 [workspace]
 
 [dependencies]
-dioxus = { version = "=0.8.0-alpha.3", features = [] }
+dioxus = { version = "=0.8.0-alpha.4", features = [] }
 g3-native-plugins = { path = "..", features = [
     "app-info",
     "auth",

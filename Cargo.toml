@@ -24,10 +24,10 @@ name = "g3_native_plugins"
 path = "src/lib.rs"
 
 [dependencies]
-manganis = "=0.8.0-alpha.3"
+manganis = "=0.8.0-alpha.4"
 cfg-if = "1.0.0"
-dioxus = { version = "=0.8.0-alpha.3", default-features = false, features = ["macro", "hooks"] }
-dioxus-signals = "=0.8.0-alpha.3"
+dioxus = { version = "=0.8.0-alpha.4", default-features = false, features = ["macro", "hooks"] }
+dioxus-signals = "=0.8.0-alpha.4"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 # The updater's verification: pure Rust with no C to cross-compile, so the
