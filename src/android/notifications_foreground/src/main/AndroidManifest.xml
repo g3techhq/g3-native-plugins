@@ -1,0 +1,19 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <!-- Android 14 asks every foreground service for a type and its
+         permission. connectedDevice is for an app talking to another device,
+         over Bluetooth, USB or the network, while the user is elsewhere. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <!-- connectedDevice also needs one permission from a fixed list; this is
+         the network one, a normal permission with nothing to ask. -->
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
+
+    <application>
+        <!-- An app whose work is another kind replaces the type (and declares
+             that type's permission) with tools:replace="android:foregroundServiceType". -->
+        <service
+            android:name="dev.dioxus.g3_native_plugins.notifications.OngoingService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
+    </application>
+</manifest>

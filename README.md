@@ -31,6 +31,7 @@ platform shows up as nothing happening at runtime, not as a compile error.
 | `storage` | yes | iOS only | yes\* | Key-value storage. Keystore AES-GCM / Keychain. \*Web is `localStorage` and **not** encrypted. |
 | `media` | yes | iOS only | no | Background playback, lock-screen controls, and Now Playing metadata. |
 | `notifications` | yes | iOS only | no | Local notifications: now or scheduled, buttons and replies, Android channels. |
+| `foreground-service` | yes | no | no | An ongoing notification whose foreground service keeps the app running, so its buttons work from the background. Turns on `notifications`. |
 | `push-notifications` | yes | iOS only | no | Remote push: FCM on Android, APNs on iOS. Turns on `notifications`. |
 | `updater` | yes | iOS only | no | Signed updates of the installed app, from a Tauri-style update server, or the store page for a store build. Android installs the APK with `updater-install`; Windows, macOS and Linux install too; iOS opens an ad hoc or enterprise install link. See [App updates](#app-updates). |
 
@@ -832,6 +833,37 @@ Things each platform imposes:
 - The plugin sets the host Activity's launch mode to `singleTask`, as the
   `media` feature does, because a notification tap otherwise starts a second
   Activity, which wry cannot host.
+
+### Buttons that work from the background (`foreground-service`)
+
+A button that does not open the app is queued, and a background app is frozen
+within seconds, so the press waits until the user returns. For a notification
+whose buttons must act at once (a remote control, a timer), show it as the
+notification of a foreground service, which keeps the app running and polling:
+
+```rust,ignore
+// From something the user did in the app: Android 12+ refuses to start a
+// foreground service from the background.
+plugins.notifications.write().create_channel(&Channel {
+    id: "session".into(),
+    name: "Session".into(),
+    importance: Importance::Low,
+    ..Channel::default()
+})?;
+let ongoing = Notification::new(1, "Living room TV").body("Ad break, 1:42").channel("session").action_type("remote");
+plugins.notifications.write().start_foreground(&ongoing)?;
+// Later, from the background too: the same id updates it in place.
+plugins.notifications.write().start_foreground(&ongoing.clone().body("Show"))?;
+plugins.notifications.write().stop_foreground()?;
+```
+
+The notification cannot be swiped away, and its buttons leave it up. Swiping
+the app out of recents stops the service. It is declared with the
+`connectedDevice` type (with `FOREGROUND_SERVICE_CONNECTED_DEVICE` and
+`CHANGE_NETWORK_STATE`), for an app working with another device; an app whose
+work is another kind overrides `android:foregroundServiceType` on
+`dev.dioxus.g3_native_plugins.notifications.OngoingService` in its own
+manifest. iOS has no foreground services, and the calls are inert there.
 
 ## Push Notifications
 

@@ -15,6 +15,7 @@ internal object Keys {
     const val EXTRA_PAYLOAD = "g3_native_plugins.notification"
     const val EXTRA_ACTION = "g3_native_plugins.notification.action"
     const val EXTRA_ID = "g3_native_plugins.notification.id"
+    const val EXTRA_ONGOING = "g3_native_plugins.notification.ongoing"
     const val REMOTE_INPUT = "g3_native_plugins.notification.input"
     const val DEFAULT_CHANNEL = "default"
     const val TAP = "tap"

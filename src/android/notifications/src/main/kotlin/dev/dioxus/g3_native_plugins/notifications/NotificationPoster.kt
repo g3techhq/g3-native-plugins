@@ -76,12 +76,14 @@ internal object NotificationPoster {
         notification: JSONObject,
         action: String,
         mutable: Boolean,
+        ongoing: Boolean,
     ): PendingIntent? {
         val intent = context.packageManager.getLaunchIntentForPackage(context.packageName)
             ?: return null
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         intent.putExtra(Keys.EXTRA_PAYLOAD, summary(notification).toString())
         intent.putExtra(Keys.EXTRA_ACTION, action)
+        intent.putExtra(Keys.EXTRA_ONGOING, ongoing)
         return PendingIntent.getActivity(
             context,
             requestCode(notification.getInt("id"), action),
@@ -95,10 +97,12 @@ internal object NotificationPoster {
         notification: JSONObject,
         action: String,
         mutable: Boolean,
+        ongoing: Boolean,
     ): PendingIntent {
         val intent = Intent(context, ActionReceiver::class.java)
             .putExtra(Keys.EXTRA_PAYLOAD, summary(notification).toString())
             .putExtra(Keys.EXTRA_ACTION, action)
+            .putExtra(Keys.EXTRA_ONGOING, ongoing)
         return PendingIntent.getBroadcast(
             context,
             requestCode(notification.getInt("id"), action),
@@ -119,6 +123,7 @@ internal object NotificationPoster {
         builder: Notification.Builder,
         notification: JSONObject,
         icon: Int,
+        ongoing: Boolean,
     ) {
         val typeId = notification.stringOrNull("actionTypeId") ?: return
         val type = ActionTypes.find(context, typeId) ?: return
@@ -129,9 +134,9 @@ internal object NotificationPoster {
             val id = action.getString("id")
             val input = action.optBoolean("input", false)
             val intent = if (action.optBoolean("foreground", false)) {
-                activityIntent(context, notification, id, input)
+                activityIntent(context, notification, id, input, ongoing)
             } else {
-                broadcastIntent(context, notification, id, input)
+                broadcastIntent(context, notification, id, input, ongoing)
             } ?: continue
             val button = Notification.Action.Builder(
                 Icon.createWithResource(context, icon),
@@ -150,6 +155,15 @@ internal object NotificationPoster {
     }
 
     fun post(context: Context, notification: JSONObject) {
+        manager(context).notify(notification.getInt("id"), build(context, notification, false))
+    }
+
+    /**
+     * An `ongoing` notification is the one a foreground service shows
+     * ([OngoingService]): it cannot be swiped away, its buttons leave it up,
+     * and an update to it changes the text without sounding again.
+     */
+    fun build(context: Context, notification: JSONObject, ongoing: Boolean): Notification {
         val channel = notification.stringOrNull("channelId")
             ?: Keys.DEFAULT_CHANNEL.also { ensureDefaultChannel(context) }
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -163,8 +177,10 @@ internal object NotificationPoster {
         builder
             .setSmallIcon(icon)
             .setContentTitle(notification.optString("title", ""))
-            .setAutoCancel(true)
-            .setShowWhen(true)
+            .setAutoCancel(!ongoing)
+            .setOngoing(ongoing)
+            .setOnlyAlertOnce(ongoing)
+            .setShowWhen(!ongoing)
             .setWhen(System.currentTimeMillis())
         if (body != null) {
             builder.setContentText(body)
@@ -183,12 +199,13 @@ internal object NotificationPoster {
                 builder.setDefaults(Notification.DEFAULT_ALL)
             }
         }
-        activityIntent(context, notification, Keys.TAP, false)?.let { builder.setContentIntent(it) }
-        addActions(context, builder, notification, icon)
+        activityIntent(context, notification, Keys.TAP, false, ongoing)
+            ?.let { builder.setContentIntent(it) }
+        addActions(context, builder, notification, icon, ongoing)
         // Carried on the notification so active() can hand the same data back.
         builder.setExtras(Bundle().apply {
             putString(Keys.EXTRA_PAYLOAD, summary(notification).toString())
         })
-        manager(context).notify(notification.getInt("id"), builder.build())
+        return builder.build()
     }
 }

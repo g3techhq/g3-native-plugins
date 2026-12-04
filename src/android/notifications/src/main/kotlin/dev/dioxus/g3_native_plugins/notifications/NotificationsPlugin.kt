@@ -82,8 +82,10 @@ class NotificationsPlugin(private val activity: Activity) {
         val input = RemoteInput.getResultsFromIntent(intent)
             ?.getCharSequence(Keys.REMOTE_INPUT)
             ?.toString()
+        val ongoing = intent.getBooleanExtra(Keys.EXTRA_ONGOING, false)
         intent.removeExtra(Keys.EXTRA_PAYLOAD)
         intent.removeExtra(Keys.EXTRA_ACTION)
+        intent.removeExtra(Keys.EXTRA_ONGOING)
         val notification = runCatching { JSONObject(payload) }.getOrNull() ?: return
         EventQueue.push(
             context,
@@ -93,8 +95,9 @@ class NotificationsPlugin(private val activity: Activity) {
                 .put("input", input ?: JSONObject.NULL)
                 .put("notification", notification),
         )
-        // A tap dismisses its notification by itself; a button does not.
-        if (action != Keys.TAP) manager.cancel(notification.getInt("id"))
+        // A tap dismisses its notification by itself; a button does not. An
+        // ongoing one stays up either way: its service takes it down.
+        if (action != Keys.TAP && !ongoing) manager.cancel(notification.getInt("id"))
     }
 
     fun takeEventFromRust(): String? = EventQueue.take(context)
@@ -168,6 +171,42 @@ class NotificationsPlugin(private val activity: Activity) {
         }
         NotificationPoster.post(context, notification)
         if (isForeground()) EventQueue.received(context, notification)
+    }
+
+    /**
+     * Show the notification as [OngoingService]'s, starting the service, or
+     * update it in place while the service runs. An update is posted directly
+     * rather than through the service: from Android 12 a background app may
+     * not start a foreground service, and the app is usually in the
+     * background by the time its notification changes. Posting under the
+     * service's id keeps it the service's notification.
+     */
+    fun startForegroundFromRust(notificationJson: String): String? =
+        command("start the foreground service") {
+            val notification = JSONObject(notificationJson)
+            val id = notification.getInt("id")
+            if (OngoingService.currentId == id) {
+                manager.notify(id, NotificationPoster.build(context, notification, true))
+                return@command
+            }
+            val intent = Intent(context, OngoingService::class.java)
+                .putExtra(OngoingService.EXTRA_NOTIFICATION, notificationJson)
+            val started = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
+            // An explicit Intent to a service the manifest does not declare
+            // answers null rather than throwing.
+            if (started == null) {
+                throw IllegalStateException(
+                    "the app does not declare the service: enable the foreground-service feature",
+                )
+            }
+        }
+
+    fun stopForegroundFromRust(): String? = command("stop the foreground service") {
+        context.stopService(Intent(context, OngoingService::class.java))
     }
 
     fun pendingFromRust(): String = try {

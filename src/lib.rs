@@ -1299,6 +1299,63 @@ mod tests {
     }
 
     #[test]
+    fn foreground_service_is_declared_only_by_its_feature() {
+        let source = production_source(include_str!("notifications.rs"));
+        let cargo = include_str!("../Cargo.toml");
+        let plugin = include_str!(
+            "android/notifications/src/main/kotlin/dev/dioxus/g3_native_plugins/notifications/NotificationsPlugin.kt",
+        );
+        let service = include_str!(
+            "android/notifications/src/main/kotlin/dev/dioxus/g3_native_plugins/notifications/OngoingService.kt",
+        );
+        let poster = include_str!(
+            "android/notifications/src/main/kotlin/dev/dioxus/g3_native_plugins/notifications/NotificationPoster.kt",
+        );
+        let receivers = include_str!(
+            "android/notifications/src/main/kotlin/dev/dioxus/g3_native_plugins/notifications/Receivers.kt",
+        );
+        let manifest = include_str!("android/notifications/src/main/AndroidManifest.xml");
+        let foreground_manifest =
+            include_str!("android/notifications_foreground/src/main/AndroidManifest.xml");
+        let rules = include_str!("android/notifications_foreground/consumer-rules.pro");
+        assert!(cargo.contains("foreground-service = [\"notifications\"]"));
+        // The Rust calls name the Kotlin methods.
+        for method in ["startForegroundFromRust", "stopForegroundFromRust"] {
+            assert!(source.contains(&format!("\"{method}\"")));
+            assert!(plugin.contains(&format!("fun {method}(")));
+        }
+        // Only the feature's module declares the service and its permissions.
+        let gated = source
+            .find("#[cfg(all(target_os = \"android\", feature = \"foreground-service\"))]\nmod foreground_module")
+            .expect("the module is behind foreground-service");
+        let declared = source
+            .find("#[manganis::ffi(\"src/android/notifications_foreground\")]")
+            .unwrap();
+        assert!(gated < declared);
+        assert!(!manifest.contains("FOREGROUND_SERVICE"));
+        assert!(!manifest.contains("OngoingService"));
+        assert!(foreground_manifest.contains(
+            "android:name=\"dev.dioxus.g3_native_plugins.notifications.OngoingService\""
+        ));
+        assert!(foreground_manifest.contains("android:foregroundServiceType=\"connectedDevice\""));
+        assert!(foreground_manifest.contains("FOREGROUND_SERVICE_CONNECTED_DEVICE"));
+        assert!(foreground_manifest.contains("CHANGE_NETWORK_STATE"));
+        assert!(rules.contains("notifications_foreground.NotificationsForeground"));
+        // The type comes from the manifest, so an app may override it.
+        assert!(
+            service.contains(
+                "startForeground(id, NotificationPoster.build(this, notification, true))"
+            )
+        );
+        // Updates do not restart the service, which a background app may not.
+        assert!(plugin.contains("OngoingService.currentId == id"));
+        // A button press leaves an ongoing notification up.
+        assert!(poster.contains(".putExtra(Keys.EXTRA_ONGOING, ongoing)"));
+        assert!(receivers.contains("if (!intent.getBooleanExtra(Keys.EXTRA_ONGOING, false))"));
+        assert!(!service.contains(" error("));
+    }
+
+    #[test]
     fn push_keeps_firebase_out_of_local_only_apps() {
         let source = production_source(include_str!("push_notifications.rs"));
         let manifest = include_str!("../Cargo.toml");
@@ -1395,6 +1452,13 @@ mod tests {
                 .and_then(|name| name.to_str())
                 .expect("module name")
                 .to_owned();
+            // A module that only contributes its manifest: nothing loads its
+            // marker class, so there is no class to keep.
+            if MANIFEST_ONLY.contains(&module.as_str()) {
+                assert!(rust_source_declaring(&root.join("src"), &module).is_some());
+                modules += 1;
+                continue;
+            }
             // Whichever Rust file declares the module, and of the classes it
             // names, those in the module's own package (the updater's file
             // names both of its modules' classes).
@@ -1424,8 +1488,12 @@ mod tests {
             }
             modules += 1;
         }
-        assert_eq!(modules, 17, "a plugin module was added or removed");
+        assert_eq!(modules, 18, "a plugin module was added or removed");
     }
+
+    /// Android modules with no class Rust loads: `notifications_foreground`
+    /// declares a service (in the notifications module) and its permissions.
+    const MANIFEST_ONLY: &[&str] = &["notifications_foreground"];
 
     /// The `.rs` file under `directory` that declares the Kotlin module.
     fn rust_source_declaring(directory: &std::path::Path, module: &str) -> Option<String> {

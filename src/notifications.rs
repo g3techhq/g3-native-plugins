@@ -17,6 +17,17 @@ unsafe extern "Kotlin" {
     pub type NotificationsPlugin;
 }
 
+/// The foreground service's module, only in a build with `foreground-service`:
+/// its manifest declares the service and the permissions Android asks of one.
+/// A module of its own, since `dx` takes one Kotlin block per Rust module.
+#[cfg(all(target_os = "android", feature = "foreground-service"))]
+mod foreground_module {
+    #[manganis::ffi("src/android/notifications_foreground")]
+    unsafe extern "Kotlin" {
+        pub type NotificationsForeground;
+    }
+}
+
 #[cfg(target_os = "android")]
 const NOTIFICATIONS_CLASS: &str = "dev.dioxus.g3_native_plugins.notifications.NotificationsPlugin";
 
@@ -636,6 +647,59 @@ impl Notifications {
         return check(registerActionTypesFromRust(plugin, json)?);
     }
 
+    /// Android: show `notification` as the notification of a foreground
+    /// service that keeps the app running until
+    /// [`stop_foreground`](Notifications::stop_foreground). Calling it again
+    /// with the same id updates the text in place, silently, even while the
+    /// app is in the background.
+    ///
+    /// The point is the buttons. Without a foreground service Android freezes
+    /// a background app within seconds, and a button that does not open the
+    /// app waits in [`take_event`](Notifications::take_event)'s queue until
+    /// the user comes back. With one, the app keeps running and polling, so a
+    /// press is acted on at once.
+    ///
+    /// The notification cannot be swiped away and its buttons leave it up.
+    /// Post it to a [`Importance::Low`] channel, or every start sounds.
+    /// Android 12 and later only start a foreground service while the app is
+    /// in the foreground, so start it from something the user did in the app.
+    /// Swiping the app out of recents stops it.
+    ///
+    /// The service is declared with the `connectedDevice` type, for an app
+    /// working with another device over the network, Bluetooth or USB. An app
+    /// whose work is another kind overrides it in its own manifest.
+    ///
+    /// iOS has no foreground services: inert there.
+    #[cfg(feature = "foreground-service")]
+    pub fn start_foreground(&mut self, notification: &Notification) -> Result<(), String> {
+        if notification.schedule.is_some() {
+            return Err("A foreground service's notification is shown now, not scheduled".into());
+        }
+        #[cfg(target_os = "android")]
+        {
+            let json = encode(notification, "the notification")?;
+            let plugin = self.get_plugin()?;
+            check(plugin.call_string_str("startForegroundFromRust", &json)?)
+        }
+
+        #[cfg(target_os = "ios")]
+        Ok(())
+    }
+
+    /// Stop the service [`start_foreground`](Notifications::start_foreground)
+    /// started, taking its notification down. Harmless when none is running.
+    #[cfg(feature = "foreground-service")]
+    pub fn stop_foreground(&mut self) -> Result<(), String> {
+        #[cfg(target_os = "android")]
+        {
+            let plugin = self.get_plugin()?;
+            check(plugin.call_string("stopForegroundFromRust")?)
+        }
+
+        #[cfg(target_os = "ios")]
+        Ok(())
+    }
+
     /// The oldest event not yet handled, or `None` when none are waiting.
     /// Drain in a loop until it returns `None`.
     pub fn take_event(&mut self) -> Result<Option<NotificationEvent>, String> {
@@ -732,6 +796,18 @@ impl Notifications {
 
     /// No-op.
     pub fn register_action_types(&mut self, _types: &[ActionType]) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// No-op: nothing is shown and nothing is kept running.
+    #[cfg(feature = "foreground-service")]
+    pub fn start_foreground(&mut self, _notification: &Notification) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// No-op.
+    #[cfg(feature = "foreground-service")]
+    pub fn stop_foreground(&mut self) -> Result<(), String> {
         Ok(())
     }
 

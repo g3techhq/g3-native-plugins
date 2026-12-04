@@ -21,7 +21,8 @@ class AlarmReceiver : BroadcastReceiver() {
 /**
  * A button that does not open the app. The press is recorded for Rust to
  * collect on its next poll, and the notification is taken down, since Android
- * leaves it up after a button press and the user has already answered it.
+ * leaves it up after a button press and the user has already answered it. An
+ * ongoing one stays: it belongs to [OngoingService] and lives as long as it.
  */
 class ActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -39,7 +40,9 @@ class ActionReceiver : BroadcastReceiver() {
                 .put("input", input ?: JSONObject.NULL)
                 .put("notification", notification),
         )
-        NotificationPoster.manager(context).cancel(notification.getInt("id"))
+        if (!intent.getBooleanExtra(Keys.EXTRA_ONGOING, false)) {
+            NotificationPoster.manager(context).cancel(notification.getInt("id"))
+        }
     }
 }
 

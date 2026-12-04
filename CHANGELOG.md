@@ -19,6 +19,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Link the server sends the app back with. The Kotlin module now depends on
   `androidx.browser`.
 
+- `foreground-service` feature: `Notifications::start_foreground` shows a
+  notification as a foreground service's on Android, keeping the app running
+  so its buttons are acted on from the background, and updates it in place;
+  `stop_foreground` ends it. The service is declared `connectedDevice` by the
+  feature's own module, so other apps gain no service or permissions. Inert on
+  iOS.
 - Desktop gets `NativePlugins`: Windows and Linux had none, so a call site
   shared with mobile did not compile there, and macOS had inert stubs. Every
   desktop now has the same struct; its plugins stay inert apart from those

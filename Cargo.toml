@@ -91,6 +91,10 @@ geolocation = []
 in-app-purchases = []
 media = []
 notifications = []
+# Android: a foreground service behind an ongoing notification, so its
+# buttons are acted on while the app is in the background. Its own feature
+# because it adds a service and permissions to the app's manifest.
+foreground-service = ["notifications"]
 # Remote push rides on the local plugin: the permission a push needs to be seen
 # is the notification permission, and there is one place to ask for it.
 push-notifications = ["notifications"]
