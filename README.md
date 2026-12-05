@@ -21,7 +21,7 @@ platform shows up as nothing happening at runtime, not as a compile error.
 | `appearance` | yes | not needed | not needed | The system's dark-mode setting, which an Android WebView reports wrongly, and the system-bar icon color for an edge-to-edge page. Elsewhere `None` and inert: the page's own media query is right. |
 | `camera-microphone` | yes | iOS only | n/a | Permission state, prompting, and the Settings escape hatch around `getUserMedia`. Not a capture API. |
 | `clipboard` | yes | iOS; macOS copies | yes | Copy plus a share sheet. On desktop copying is real on Windows, macOS and Linux, and Windows opens its own Share sheet; macOS and Linux have none here, so `share` copies. `has_share_sheet()` says which happened. |
-| `auth` | yes | iOS only | no | Google Sign-In on Android (optionally bound to a server nonce), Sign in with Apple on iOS. The Google calls are Android-only: `start_google_auth_with_nonce` is inert on iOS and macOS, which have no native Google flow. macOS is inert. |
+| `auth` | yes | iOS only | no | Both providers on both platforms, each optionally bound to a server nonce. Android: Google through Credential Manager; Apple's web sign-in in a Custom Tab, handed back by an App Link (`start_apple_auth_in_browser`). iOS: the Sign in with Apple sheet; Google in `ASWebAuthenticationSession` with the app's **iOS** OAuth client (authorization code + PKCE), never the app's WebView. macOS is inert. |
 | `external-url` | yes | iOS only | yes | Opens the system browser. macOS is inert. |
 | `geolocation` | yes | iOS only | n/a | Start-and-poll position requests and the runtime permission prompt. Web is inert on purpose: use `navigator.geolocation`. |
 | `back-button` | yes | iOS only | no | The back *event*, whatever raises it: Android's system back, an iOS left-edge swipe. |
@@ -162,11 +162,19 @@ let mut plugins = use_context::<NativePlugins>();
 plugins.auth.write().start_google_auth(GOOGLE_SERVER_CLIENT_ID)?;
 
 #[cfg(target_os = "ios")]
+// The iOS client id from the same project.
+plugins.auth.write().start_google_auth(GOOGLE_IOS_CLIENT_ID)?;
+
+#[cfg(target_os = "ios")]
 plugins.auth.write().start_apple_auth(server_state, server_nonce)?;
 
-// Both calls return as soon as the native account UI has been requested.
+#[cfg(target_os = "android")]
+// Both from your server; see "Sign in with Apple on Android" below.
+plugins.auth.write().start_apple_auth_in_browser(&start_url, &return_url)?;
+
+// Every call returns as soon as the native account UI has been requested.
 if let Some(credential) = plugins.auth.write().poll_auth_result()? {
-    // Send the Google ID token or Apple credential JSON to your server.
+    // Send the Google ID token or Apple credential to your server.
 } else if !plugins.auth.write().is_auth_awaiting() {
     // The flow ended without a credential: cancellation or refusal.
 }
@@ -174,31 +182,63 @@ if let Some(credential) = plugins.auth.write().poll_auth_result()? {
 
 Sign-in is asynchronous on both platforms. Call `poll_auth_result()` from your
 UI flow until a credential arrives or `is_auth_awaiting()` becomes false. A
-successful Android poll consumes the credential, so it is returned only once.
-Android yields the Google ID token directly. Apple requires a fresh state and
-nonce issued and stored by your server before every request. Its result JSON
-contains `identity_token`, `authorization_code`, returned `state`, and, on the
-first authorization, any email and display name Apple supplied. Consume the
-stored challenge once, compare state, validate the token nonce, and exchange
-the authorization code with Apple before creating a local session.
+successful poll consumes the credential, so it is returned only once. Google
+sign-in yields the ID token directly, on both platforms. Apple on iOS requires
+a fresh state and nonce issued and stored by your server before every request.
+Its result JSON contains `identity_token`, `authorization_code`, returned
+`state`, and, on the first authorization, any email and display name Apple
+supplied. Consume the stored challenge once, compare state, validate the token
+nonce, and exchange the authorization code with Apple before creating a local
+session. g3-auth's `GoogleSignIn` and `AppleSignIn` do all of this.
 
-`start_google_auth` takes the **web** client id from your own Google Cloud
-project — the one ending `.apps.googleusercontent.com`, not the Android client
-id. It is a parameter rather than a crate constant because it names one
-project: Credential Manager checks it against an Android client registered in
-that same project for your package name and signing certificate, so an id
-belonging to another app cannot work however well formed it is. A wrong or
-unregistered id fails exactly like a missing account — no credential, no
-explanation — so check the registration first when sign-in returns `None`
-unexpectedly.
+`start_google_auth` takes the **web** client id on Android, from your own
+Google Cloud project — the one ending `.apps.googleusercontent.com`, not the
+Android client id. It is a parameter rather than a crate constant because it
+names one project: Credential Manager checks it against an Android client
+registered in that same project for your package name and signing
+certificate, so an id belonging to another app cannot work however well formed
+it is. A wrong or unregistered id fails exactly like a missing account — no
+credential, no explanation — so check the registration first when sign-in
+returns `None` unexpectedly.
+
+On iOS it takes the **iOS** client id from the same project instead. Google
+refuses OAuth inside an embedded WKWebView, which is what a Dioxus app's UI
+is, so the plugin runs Google's authorization-code flow with PKCE in an
+`ASWebAuthenticationSession` (the system's authentication browser, which shares
+Safari's cookies) and exchanges the code on the device. Google lets an iOS
+client redirect only to its reversed id,
+`com.googleusercontent.apps.<id>:/oauth2redirect`; the session catches that
+redirect itself, so the app need not declare the URL scheme. The ID token's
+audience is the iOS client, so your server must accept it beside the web one.
+The system shows its own "wants to use google.com to sign in" prompt first.
+App Store guideline 4.8 asks for Sign in with Apple wherever Google sign-in is
+offered.
 
 To close the replay window on a Google ID token, issue a fresh nonce on the
 server, store it with the sign-in attempt, and start with
-`start_google_auth_with_nonce(GOOGLE_SERVER_CLIENT_ID, &nonce)`. Credential
-Manager writes the nonce into the token's `nonce` claim; the server checks it
-and consumes it once, as for Apple. `start_google_auth` is unchanged, for a
-server that does not issue nonces. The nonce variant is Android-only and does
-nothing on iOS and macOS.
+`start_google_auth_with_nonce(client_id, &nonce)`. Credential Manager on
+Android, and Google's authorization endpoint on iOS, write the nonce as given
+into the token's `nonce` claim; the server checks it and consumes it once, as
+for Apple. `start_google_auth` is unchanged, for a server that does not issue
+nonces. Both are inert on macOS.
+
+### Sign in with Apple on Android
+
+Android has no Apple account to ask, so Apple's own web sign-in runs in a
+Custom Tab (the browser, never the app's WebView), and your server sends the
+app back with an App Link. `start_apple_auth_in_browser(start_url,
+return_url)` opens `start_url` and ends the attempt when the app is in front
+again: `poll_auth_result()` then returns the link the app came back with,
+when it is `return_url` with a query, or `None` when the user came back any
+other way (closing the tab, Back). Hand the code in that link back to your
+server together with a secret the app kept, never the code alone: anything can
+open a link. g3-auth's `AppleSignIn` does this with `/open` links.
+
+The app must claim `return_url` as a verified App Link (`[deep_links]` in
+`Dioxus.toml`, and an `assetlinks.json` Android has fetched): an unverified one
+opens as a web page and the attempt ends with `None`. The Activity must reuse
+its instance for links (`dx` uses `singleTask`). If Android recreates the
+Activity while the tab is open, the attempt ends with `None`.
 
 ## Appearance
 
