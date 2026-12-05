@@ -55,6 +55,10 @@ pub(super) const STORE: &str = "store";
 /// Whether a URL is a store page this platform opens rather than downloads:
 /// the App Store and TestFlight, Google Play, the Microsoft Store, Flathub
 /// and Snapcraft.
+#[cfg_attr(
+    target_os = "ios",
+    allow(dead_code, reason = "iOS reads a store link through ios_link instead.")
+)]
 pub(super) fn is_store_link(url: &str) -> bool {
     let lower = url.to_ascii_lowercase();
     [

@@ -57,7 +57,7 @@ impl Native {
     }
 
     pub(super) fn data_dir(&self) -> Result<PathBuf, String> {
-        dataDirectoryFromRust(&self.plugin)
+        dataDirectoryFromRust(&self.plugin)?
             .map(PathBuf::from)
             .ok_or_else(|| "The platform did not report a data directory".to_string())
     }
@@ -86,13 +86,13 @@ impl Native {
                 )
             }
             Link::Store(url) => {
-                return match openUrlFromRust(&self.plugin, url) {
+                return match openUrlFromRust(&self.plugin, url)? {
                     Some(error) if !error.is_empty() => Err(error),
                     _ => Ok(Step::Opened),
                 };
             }
         };
-        match openUrlFromRust(&self.plugin, url) {
+        match openUrlFromRust(&self.plugin, url)? {
             Some(error) if !error.is_empty() => Err(error),
             _ => Ok(Step::Started),
         }
@@ -131,7 +131,7 @@ impl Transport for Native {
         })
         .to_string();
         let reported =
-            downloadFromRust(&self.plugin, body).ok_or("The download reported nothing")?;
+            downloadFromRust(&self.plugin, body)?.ok_or("The download reported nothing")?;
         let value: serde_json::Value = serde_json::from_str(&reported)
             .map_err(|error| format!("Failed to read the download result: {error}"))?;
         if let Some(error) = value.get("error").and_then(|error| error.as_str()) {
