@@ -8,6 +8,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `auth`: Google sign-in on iOS. `start_google_auth` and
+  `start_google_auth_with_nonce` take the app's **iOS** OAuth client id there
+  and run Google's authorization code + PKCE flow in
+  `ASWebAuthenticationSession`, outside the app's WebView, where Google refuses
+  OAuth. The poll returns the ID token, as on Android; its audience is the iOS
+  client.
+- `auth`: Sign in with Apple on Android. `start_apple_auth_in_browser(start_url,
+  return_url)` opens Apple's web sign-in in a Custom Tab and returns the App
+  Link the server sends the app back with. The Kotlin module now depends on
+  `androidx.browser`.
+
 - Desktop gets `NativePlugins`: Windows and Linux had none, so a call site
   shared with mobile did not compile there, and macOS had inert stubs. Every
   desktop now has the same struct; its plugins stay inert apart from those

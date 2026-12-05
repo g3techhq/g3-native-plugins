@@ -245,7 +245,7 @@ pub struct NativePlugins {
         feature = "auth",
         any(target_os = "android", target_os = "ios", desktop)
     ))]
-    /// Native Apple or Google authentication, depending on the target.
+    /// Native Sign in with Apple and Google sign-in, on Android and iOS.
     pub auth: Signal<Auth>,
     /// Available on every target: the non-Android builds are inert, so callers
     /// need no cfg of their own.
@@ -1042,6 +1042,69 @@ mod tests {
         assert!(kotlin_auth.contains("builder.setNonce(nonce)"));
         // Without a nonce, the request is the one it always was.
         assert!(kotlin_auth.contains("startGoogleAuth(serverClientId, nonce = null)"));
+    }
+
+    #[test]
+    fn android_signs_in_with_apple_in_a_custom_tab_and_waits_for_the_return_link() {
+        let auth = include_str!("auth.rs");
+        let kotlin_auth = include_str!(
+            "android/auth/src/main/kotlin/dev/dioxus/g3_native_plugins/auth/AuthPlugin.kt",
+        );
+        let gradle = include_str!("android/auth/build.gradle.kts");
+        // Two strings, in this order, to a Kotlin method of this name.
+        assert!(auth.contains(
+            "plugin.call_unit_str_str(\"startAppleAuthFromRust\", start_url, return_url)"
+        ));
+        assert!(
+            kotlin_auth.contains("fun startAppleAuthFromRust(startUrl: String, returnUrl: String)")
+        );
+        // The browser, never the WebView, and a Custom Tab's dependency.
+        assert!(kotlin_auth.contains("CustomTabsIntent.Builder()"));
+        assert!(gradle.contains("androidx.browser:browser:"));
+        // The return arrives as a new Intent on the running Activity, before
+        // it resumes; resuming without one ends the attempt with no result.
+        assert!(kotlin_auth.contains("owner.addOnNewIntentListener(this)"));
+        assert!(kotlin_auth.contains("override fun onResume(owner: LifecycleOwner)"));
+        assert!(kotlin_auth.contains("pendingResult = returned"));
+        // Only the return link with a query, so the app's own `/open` link
+        // does not end the attempt.
+        assert!(kotlin_auth.contains("!link.query.isNullOrEmpty()"));
+        // The polled result and state are the ones Google uses.
+        assert!(kotlin_auth.contains("fun getPendingResult(): String?"));
+    }
+
+    #[test]
+    fn ios_signs_in_with_google_in_the_system_authentication_browser() {
+        let auth = include_str!("auth.rs");
+        let swift_auth = include_str!("ios/Sources/AuthPlugin.swift");
+        // The Swift method Rust declares, and its JSON request's keys.
+        assert!(auth.contains(
+            "pub fn startGoogleAuthFromRust(this: &AuthPlugin, requestJson: String) -> Option<String>;"
+        ));
+        assert!(
+            swift_auth
+                .contains("public func startGoogleAuthFromRust(_ requestJson: String) -> String?")
+        );
+        assert!(auth.contains("serde_json::json!({ \"client_id\": client_id, \"nonce\": nonce })"));
+        assert!(swift_auth.contains("let client_id: String"));
+        assert!(swift_auth.contains("let nonce: String?"));
+        // Not the app's WKWebView, where Google refuses OAuth.
+        assert!(swift_auth.contains("ASWebAuthenticationSession("));
+        assert!(!swift_auth.contains("import WebKit"));
+        // Authorization code with PKCE, to the reversed client id, exchanged
+        // on the device: an iOS client has no secret.
+        assert!(swift_auth.contains("\"code_challenge_method\", value: \"S256\""));
+        assert!(swift_auth.contains("callbackScheme = \"com.googleusercontent.apps.\\(prefix)\""));
+        assert!(swift_auth.contains("redirectUri = \"\\(callbackScheme):/oauth2redirect\""));
+        assert!(swift_auth.contains("(\"code_verifier\", verifier)"));
+        assert!(!swift_auth.contains("client_secret"));
+        assert!(swift_auth.contains("https://oauth2.googleapis.com/token"));
+        // The redirect is this attempt's only when its state matches.
+        assert!(
+            swift_auth.contains("items.first(where: { $0.name == \"state\" })?.value == state")
+        );
+        // The server's nonce goes to Google as it is: Google does not hash it.
+        assert!(swift_auth.contains("URLQueryItem(name: \"nonce\", value: nonce)"));
     }
 
     #[test]

@@ -30,11 +30,41 @@ unsafe extern "Swift" {
     /// Starts Sign in with Apple without blocking the caller.
     pub fn startAppleAuthFromRust(this: &AuthPlugin, requestJson: String) -> Option<String>;
 
+    /// Starts Google sign-in in an `ASWebAuthenticationSession` without
+    /// blocking the caller.
+    pub fn startGoogleAuthFromRust(this: &AuthPlugin, requestJson: String) -> Option<String>;
+
     /// Returns and clears the completed authentication result, if any.
     pub fn getPendingResult(this: &AuthPlugin) -> Option<String>;
 
     /// Returns the current native authentication state.
     pub fn getAuthState(this: &AuthPlugin) -> Option<String>;
+}
+
+/// The JSON the Swift Google flow reads: the iOS client id, and the nonce when
+/// there is one.
+#[cfg(any(target_os = "ios", test))]
+fn google_request_json(client_id: &str, nonce: Option<&str>) -> String {
+    match nonce {
+        Some(nonce) => serde_json::json!({ "client_id": client_id, "nonce": nonce }),
+        None => serde_json::json!({ "client_id": client_id }),
+    }
+    .to_string()
+}
+
+/// Whether `client_id` is an OAuth client's (`<id>.apps.googleusercontent.com`),
+/// whose reversed form is the redirect Google allows an iOS client. The Swift
+/// flow checks the same and ends without a token otherwise.
+#[cfg(any(target_os = "ios", test))]
+fn is_oauth_client_id(client_id: &str) -> bool {
+    client_id
+        .strip_suffix(".apps.googleusercontent.com")
+        .is_some_and(|prefix| {
+            !prefix.is_empty()
+                && prefix
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-')
+        })
 }
 
 #[cfg(any(target_os = "android", target_os = "ios"))]
@@ -102,8 +132,8 @@ impl Auth {
     /// Pass the nonce exactly as the server will compare it. An empty nonce is
     /// an error; to sign in without one, call `start_google_auth`.
     ///
-    /// Android only. iOS has no native Google flow (sign in with Google on the
-    /// web there), so on iOS and desktop this does nothing and returns `Ok(())`.
+    /// On iOS the same call runs Google's browser flow with the **iOS** client
+    /// id; desktop does nothing and returns `Ok(())`.
     #[cfg(target_os = "android")]
     pub fn start_google_auth_with_nonce(
         &mut self,
@@ -120,14 +150,96 @@ impl Auth {
         plugin.call_unit_str_str("startGoogleAuthWithNonceFromRust", server_client_id, nonce)
     }
 
-    /// Inert: iOS has no native Google sign-in. See the Android version.
+    /// Start Google sign-in in the system's authentication browser
+    /// (`ASWebAuthenticationSession`), never the app's WebView, where Google
+    /// refuses OAuth.
+    ///
+    /// `ios_client_id` is the **iOS** OAuth client id from the caller's Google
+    /// Cloud project (`<id>.apps.googleusercontent.com`, created for the app's
+    /// bundle id), not the web one Android takes: Google redirects an iOS
+    /// client only to its reversed id, `com.googleusercontent.apps.<id>`, which
+    /// the session catches without the app declaring the scheme. The flow is
+    /// Google's authorization code with PKCE, exchanged on the device for an ID
+    /// token whose audience is the iOS client, so the server must accept that
+    /// audience beside the web one.
+    ///
+    /// Poll [`poll_auth_result`](Auth::poll_auth_result) for the ID token, as
+    /// on Android.
+    #[cfg(target_os = "ios")]
+    pub fn start_google_auth(&mut self, ios_client_id: &str) -> Result<(), String> {
+        self.start_google_auth_ios(ios_client_id, None)
+    }
+
+    /// Starts Google sign-in like [`start_google_auth`](Auth::start_google_auth),
+    /// with `nonce` in the authorization request: Google signs it, as given,
+    /// into the ID token's `nonce` claim, so the server can accept the token
+    /// once. An empty nonce is an error.
     #[cfg(target_os = "ios")]
     pub fn start_google_auth_with_nonce(
         &mut self,
-        _server_client_id: &str,
-        _nonce: &str,
+        ios_client_id: &str,
+        nonce: &str,
     ) -> Result<(), String> {
+        if nonce.trim().is_empty() {
+            return Err("A Google sign-in nonce must not be empty".to_string());
+        }
+        self.start_google_auth_ios(ios_client_id, Some(nonce))
+    }
+
+    #[cfg(target_os = "ios")]
+    fn start_google_auth_ios(
+        &mut self,
+        client_id: &str,
+        nonce: Option<&str>,
+    ) -> Result<(), String> {
+        let client_id = client_id.trim();
+        if !is_oauth_client_id(client_id) {
+            return Err(
+                "Google sign-in on iOS needs the iOS OAuth client id (<id>.apps.googleusercontent.com)"
+                    .to_string(),
+            );
+        }
+        let request = google_request_json(client_id, nonce);
+        let plugin = self.get_plugin()?;
+        _ = startGoogleAuthFromRust(plugin, request)?;
         Ok(())
+    }
+
+    /// Start Sign in with Apple on Android, where there is no Apple account
+    /// to ask: Apple's web sign-in opens in a Custom Tab at `start_url`, and
+    /// the server sends the app back with an App Link starting with
+    /// `return_url`.
+    ///
+    /// The attempt ends when the app is in front again. [`poll_auth_result`]
+    /// then gives the whole returning link (the server's one-time code is in
+    /// its query), or `None` when the user came back any other way: closing
+    /// the tab, Back, or a link that never reached the app because Android has
+    /// not verified the App Link.
+    ///
+    /// `return_url` is the link without a query, such as
+    /// `https://example.com/open`. The app must claim it (`[deep_links]` in
+    /// `Dioxus.toml`, and an `assetlinks.json` Android verifies), and the
+    /// Activity must reuse its instance for links, as `dx`'s `singleTask` does.
+    /// The plain link stays the app's own; only a link to that path with a
+    /// query ends the attempt.
+    ///
+    /// [`poll_auth_result`]: Auth::poll_auth_result
+    #[cfg(target_os = "android")]
+    pub fn start_apple_auth_in_browser(
+        &mut self,
+        start_url: &str,
+        return_url: &str,
+    ) -> Result<(), String> {
+        if !(start_url.starts_with("https://") || start_url.starts_with("http://")) {
+            return Err("Sign in with Apple needs an http(s) start URL".to_string());
+        }
+        if !return_url.contains("://") || return_url.contains('?') {
+            return Err(
+                "Sign in with Apple needs an absolute return URL without a query".to_string(),
+            );
+        }
+        let plugin = self.get_plugin()?;
+        plugin.call_unit_str_str("startAppleAuthFromRust", start_url, return_url)
     }
 
     /// Starts Apple Sign-In with a fresh state and nonce issued by the server.
@@ -145,9 +257,10 @@ impl Auth {
     /// Poll for the native sign-in result.
     ///
     /// Returns `Ok(None)` while awaiting, or the platform credential when one
-    /// arrives. Android returns a Google ID token. Apple returns a JSON object
-    /// containing `identity_token` and, on the first authorization, any email
-    /// and display name Apple supplied.
+    /// arrives. Google sign-in, on either platform, returns an ID token. Apple
+    /// on iOS returns a JSON object containing `identity_token` and, on the
+    /// first authorization, any email and display name Apple supplied; Apple on
+    /// Android returns the App Link the server sent the app back with.
     pub fn poll_auth_result(&mut self) -> Result<Option<String>, String> {
         let plugin = self.get_plugin()?;
 
@@ -185,10 +298,24 @@ impl Auth {
     }
 
     /// Inert: desktop has no native Google sign-in.
+    pub fn start_google_auth(&mut self, _client_id: &str) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// Inert: desktop has no native Google sign-in.
     pub fn start_google_auth_with_nonce(
         &mut self,
         _server_client_id: &str,
         _nonce: &str,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// Inert: desktop has no Custom Tab flow.
+    pub fn start_apple_auth_in_browser(
+        &mut self,
+        _start_url: &str,
+        _return_url: &str,
     ) -> Result<(), String> {
         Ok(())
     }
@@ -201,5 +328,42 @@ impl Auth {
     /// Returns false because desktop authentication never enters a waiting state.
     pub fn is_auth_awaiting(&mut self) -> bool {
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{google_request_json, is_oauth_client_id};
+
+    #[test]
+    fn the_swift_google_request_carries_the_client_id_and_an_optional_nonce() {
+        let with: serde_json::Value = serde_json::from_str(&google_request_json(
+            "1-a.apps.googleusercontent.com",
+            Some("n"),
+        ))
+        .unwrap();
+        assert_eq!(with["client_id"], "1-a.apps.googleusercontent.com");
+        assert_eq!(with["nonce"], "n");
+        let without: serde_json::Value =
+            serde_json::from_str(&google_request_json("1-a.apps.googleusercontent.com", None))
+                .unwrap();
+        assert!(without.get("nonce").is_none());
+    }
+
+    #[test]
+    fn only_an_oauth_client_id_has_a_reversed_redirect_scheme() {
+        assert!(is_oauth_client_id(
+            "933886490343-abc123.apps.googleusercontent.com"
+        ));
+        for bad in [
+            "",
+            ".apps.googleusercontent.com",
+            "933886490343-abc123",
+            "a b.apps.googleusercontent.com",
+            "a/b.apps.googleusercontent.com",
+            "933886490343-abc123.apps.googleusercontent.com.evil",
+        ] {
+            assert!(!is_oauth_client_id(bad), "{bad}");
+        }
     }
 }
