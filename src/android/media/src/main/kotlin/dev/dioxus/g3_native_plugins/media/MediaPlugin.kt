@@ -179,7 +179,14 @@ class MediaPlugin(private val activity: Activity) {
     private fun ensureWindowVisibilityListener() {
         val observer = activity.window.decorView.viewTreeObserver
         if (observer === windowVisibilityObserver && observer.isAlive) return
-        observer.addOnWindowVisibilityChangeListener(windowVisibilityListener)
+        // Some Android 11 builds (a Galaxy Tab A, for one) lack the method and
+        // crashed the app on the first playback. Without it background audio
+        // stops with the window, as it would without this listener.
+        try {
+            observer.addOnWindowVisibilityChangeListener(windowVisibilityListener)
+        } catch (missing: NoSuchMethodError) {
+            return
+        }
         windowVisibilityObserver = observer
     }
 
