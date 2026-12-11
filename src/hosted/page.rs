@@ -20,6 +20,7 @@ thread_local! {
 struct State {
     values: Map<String, Value>,
     links: VecDeque<String>,
+    auth_results: VecDeque<String>,
     events: Option<web_sys::EventSource>,
 }
 
@@ -37,6 +38,7 @@ impl State {
         Self {
             values,
             links: VecDeque::new(),
+            auth_results: VecDeque::new(),
             events: None,
         }
     }
@@ -44,8 +46,11 @@ impl State {
 
 /// A value the host reported, such as `appearance.dark`.
 #[cfg_attr(
-    not(feature = "appearance"),
-    expect(dead_code, reason = "only the appearance plugin reads values")
+    not(any(feature = "appearance", feature = "auth", feature = "updater")),
+    expect(
+        dead_code,
+        reason = "only the appearance, auth and updater plugins read values"
+    )
 )]
 pub(crate) fn value(key: &str) -> Option<Value> {
     connect();
@@ -60,6 +65,26 @@ pub(crate) fn value(key: &str) -> Option<Value> {
 pub(crate) fn take_link() -> Option<String> {
     connect();
     STATE.with(|state| state.borrow_mut().links.pop_front())
+}
+
+/// The oldest sign-in result the host sent that the page has not taken yet.
+#[cfg_attr(
+    not(feature = "auth"),
+    expect(dead_code, reason = "only the auth plugin takes them")
+)]
+pub(crate) fn take_auth_result() -> Option<String> {
+    connect();
+    STATE.with(|state| state.borrow_mut().auth_results.pop_front())
+}
+
+/// Whether a sign-in result is waiting for the page.
+#[cfg_attr(
+    not(feature = "auth"),
+    expect(dead_code, reason = "only the auth plugin takes them")
+)]
+pub(crate) fn has_auth_result() -> bool {
+    connect();
+    STATE.with(|state| !state.borrow().auth_results.is_empty())
 }
 
 /// Asks the host to run `plugin`'s `method` with `args`, without waiting.
@@ -106,6 +131,13 @@ fn connect() {
                     for (key, value) in values {
                         state.values.insert(key.clone(), value.clone());
                     }
+                }
+                if let Some(results) = message.get("auth").and_then(Value::as_array) {
+                    state.auth_results.extend(
+                        results
+                            .iter()
+                            .filter_map(|result| result.as_str().map(str::to_owned)),
+                    );
                 }
                 if let Some(links) = message.get("links").and_then(Value::as_array) {
                     state.links.extend(

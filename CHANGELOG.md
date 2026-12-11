@@ -8,6 +8,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `auth` in a hosted page: Google and Apple sign-in start on the host, which
+  runs the platform's native flow, and the credential comes back once over
+  the host's event stream to `poll_auth_result`. `NativePlugins::auth` is
+  now on wasm builds too, inert in a browser.
+
 - The updater in a hosted page: `state()` and `current_version()` read the
   host's, and `start_check`, `start_download` and `install` run there, so
   g3-brand's update prompt works in a hosted app. `Update`,

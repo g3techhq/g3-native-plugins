@@ -36,6 +36,8 @@ use tokio::sync::watch;
 struct Plugins {
     #[cfg(feature = "appearance")]
     appearance: crate::SystemAppearance,
+    #[cfg(feature = "auth")]
+    auth: crate::Auth,
     #[cfg(feature = "back-button")]
     back_button: crate::BackButton,
     #[cfg(feature = "clipboard")]
@@ -55,6 +57,8 @@ impl Plugins {
         Self {
             #[cfg(feature = "appearance")]
             appearance: crate::SystemAppearance::new(),
+            #[cfg(feature = "auth")]
+            auth: crate::Auth::new(),
             #[cfg(feature = "back-button")]
             back_button: crate::BackButton::new(),
             #[cfg(feature = "clipboard")]
@@ -114,6 +118,11 @@ fn values() -> Map<String, Value> {
         let mut values = Map::new();
         #[cfg(feature = "appearance")]
         values.insert("appearance.dark".into(), json!(plugins.appearance.dark()));
+        #[cfg(feature = "auth")]
+        values.insert(
+            "auth.awaiting".into(),
+            json!(plugins.auth.is_auth_awaiting()),
+        );
         // The page polls these as it would the updater itself; the stream carries each change.
         #[cfg(feature = "updater")]
         {
@@ -161,6 +170,7 @@ async fn command(
     }
 }
 
+#[allow(dead_code, reason = "Each argument kind is read by only some plugins.")]
 fn text(args: &Value, key: &str) -> String {
     args.get(key)
         .and_then(Value::as_str)
@@ -168,10 +178,12 @@ fn text(args: &Value, key: &str) -> String {
         .to_owned()
 }
 
+#[allow(dead_code, reason = "Each argument kind is read by only some plugins.")]
 fn flag(args: &Value, key: &str) -> bool {
     args.get(key).and_then(Value::as_bool).unwrap_or_default()
 }
 
+#[allow(dead_code, reason = "Each argument kind is read by only some plugins.")]
 fn number(args: &Value, key: &str) -> i32 {
     args.get(key)
         .and_then(Value::as_i64)
@@ -199,6 +211,27 @@ fn dispatch_on(
             "set_dark_bar_icons" => plugins.appearance.set_dark_bar_icons(flag(args, "dark")),
             _ => Err(format!("appearance has no {method}")),
         },
+        #[cfg(feature = "auth")]
+        "auth" => {
+            let auth = &mut plugins.auth;
+            match method {
+                "start_google_auth" => auth.start_google_auth(&text(args, "client_id")),
+                "start_google_auth_with_nonce" => auth
+                    .start_google_auth_with_nonce(&text(args, "client_id"), &text(args, "nonce")),
+                // Each platform has its own Apple flow: the system sheet on
+                // iOS, a Custom Tab on Android. Desktop has both, inert.
+                #[cfg(any(target_os = "ios", not(target_os = "android")))]
+                "start_apple_auth" => {
+                    auth.start_apple_auth(&text(args, "state"), &text(args, "nonce"))
+                }
+                #[cfg(any(target_os = "android", not(target_os = "ios")))]
+                "start_apple_auth_in_browser" => auth.start_apple_auth_in_browser(
+                    &text(args, "start_url"),
+                    &text(args, "return_url"),
+                ),
+                _ => Err(format!("auth has no {method} here")),
+            }
+        }
         #[cfg(feature = "back-button")]
         "back_button" => {
             let back = &mut plugins.back_button;
@@ -257,6 +290,8 @@ fn dispatch_on(
 struct Watcher {
     changed: watch::Sender<u64>,
     links: Mutex<VecDeque<String>>,
+    /// Sign-in results, each for one page to take once.
+    auth: Mutex<VecDeque<String>>,
 }
 
 /// Starts watching the native side for what the page should hear about.
@@ -270,7 +305,7 @@ fn watcher() -> &'static Watcher {
             let _ =
                 tokio::task::spawn_blocking(|| run(|plugins| plugins.deep_links.prepare())).await;
             loop {
-                let (now, links) = tokio::task::spawn_blocking(|| {
+                let (now, links, results) = tokio::task::spawn_blocking(|| {
                     let links = run(|plugins| {
                         let _ = &plugins;
                         #[allow(unused_mut, reason = "Empty without the deep-links plugin.")]
@@ -282,7 +317,13 @@ fn watcher() -> &'static Watcher {
                         links
                     })
                     .unwrap_or_default();
-                    (values(), links)
+                    #[allow(unused_mut, reason = "Empty without the auth plugin.")]
+                    let mut results = Vec::new();
+                    #[cfg(feature = "auth")]
+                    if let Some(Ok(Some(result))) = run(|plugins| plugins.auth.poll_auth_result()) {
+                        results.push(result);
+                    }
+                    (values(), links, results)
                 })
                 .await
                 .unwrap_or_default();
@@ -295,6 +336,14 @@ fn watcher() -> &'static Watcher {
                         .extend(links);
                     watcher.changed.send_modify(|version| *version += 1);
                 }
+                if !results.is_empty() {
+                    watcher
+                        .auth
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .extend(results);
+                    watcher.changed.send_modify(|version| *version += 1);
+                }
                 if now != last {
                     last = now;
                     watcher.changed.send_modify(|version| *version += 1);
@@ -305,6 +354,7 @@ fn watcher() -> &'static Watcher {
         Watcher {
             changed,
             links: Mutex::new(VecDeque::new()),
+            auth: Mutex::new(VecDeque::new()),
         }
     })
 }
@@ -321,7 +371,13 @@ async fn events() -> Sse<impl futures_util::Stream<Item = Result<Event, Infallib
                 .unwrap_or_else(PoisonError::into_inner)
                 .drain(..)
                 .collect();
-            let message = json!({ "values": values(), "links": links });
+            let auth: Vec<String> = watcher
+                .auth
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .drain(..)
+                .collect();
+            let message = json!({ "values": values(), "links": links, "auth": auth });
             if !send(Event::default().data(message.to_string())) {
                 return;
             }

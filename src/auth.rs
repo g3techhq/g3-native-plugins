@@ -77,6 +77,123 @@ pub struct Auth {
 /// An inert authentication facade for desktop builds.
 pub struct Auth;
 
+/// The web build's: inert in a browser, where g3-auth runs the web flows; in
+/// a hosted page, its host's native sign-in. Starts go to the host, and the
+/// result comes back once over the host's event stream.
+#[cfg(target_arch = "wasm32")]
+pub struct Auth {
+    /// When this page last started a sign-in, and whether the host has said
+    /// it is waiting since: until it does, the attempt is still starting.
+    #[cfg_attr(not(feature = "hosted-page"), allow(dead_code))]
+    started: Option<(f64, bool)>,
+}
+
+#[cfg(target_arch = "wasm32")]
+impl Auth {
+    pub(crate) fn new() -> Self {
+        Self { started: None }
+    }
+
+    #[cfg_attr(not(feature = "hosted-page"), allow(dead_code))]
+    fn begin(&mut self) {
+        self.started = Some((js_sys::Date::now(), false));
+    }
+
+    /// Google sign-in through the host, with the client id for its platform
+    /// (`dioxus::hosted::platform()` says which). Inert in a browser.
+    pub fn start_google_auth(&mut self, client_id: &str) -> Result<(), String> {
+        #[cfg(feature = "hosted-page")]
+        self.begin();
+        crate::forward_to_host!("auth", "start_google_auth", { "client_id": client_id });
+        #[allow(unreachable_code, reason = "A hosted page has already returned.")]
+        {
+            let _ = client_id;
+            Ok(())
+        }
+    }
+
+    /// [`Self::start_google_auth`], binding the ID token to `nonce`.
+    pub fn start_google_auth_with_nonce(
+        &mut self,
+        client_id: &str,
+        nonce: &str,
+    ) -> Result<(), String> {
+        #[cfg(feature = "hosted-page")]
+        self.begin();
+        crate::forward_to_host!("auth", "start_google_auth_with_nonce", { "client_id": client_id, "nonce": nonce });
+        #[allow(unreachable_code, reason = "A hosted page has already returned.")]
+        {
+            let _ = (client_id, nonce);
+            Ok(())
+        }
+    }
+
+    /// Sign in with Apple on an iOS host. Inert in a browser.
+    pub fn start_apple_auth(&mut self, state: &str, nonce: &str) -> Result<(), String> {
+        #[cfg(feature = "hosted-page")]
+        self.begin();
+        crate::forward_to_host!("auth", "start_apple_auth", { "state": state, "nonce": nonce });
+        #[allow(unreachable_code, reason = "A hosted page has already returned.")]
+        {
+            let _ = (state, nonce);
+            Ok(())
+        }
+    }
+
+    /// Sign in with Apple through a Custom Tab on an Android host. Inert in a
+    /// browser.
+    pub fn start_apple_auth_in_browser(
+        &mut self,
+        start_url: &str,
+        return_url: &str,
+    ) -> Result<(), String> {
+        #[cfg(feature = "hosted-page")]
+        self.begin();
+        crate::forward_to_host!("auth", "start_apple_auth_in_browser", { "start_url": start_url, "return_url": return_url });
+        #[allow(unreachable_code, reason = "A hosted page has already returned.")]
+        {
+            let _ = (start_url, return_url);
+            Ok(())
+        }
+    }
+
+    /// The credential the host's sign-in returned, once.
+    pub fn poll_auth_result(&mut self) -> Result<Option<String>, String> {
+        #[cfg(feature = "hosted-page")]
+        if let Some(result) = crate::hosted::page::take_auth_result() {
+            self.started = None;
+            return Ok(Some(result));
+        }
+        Ok(None)
+    }
+
+    /// True from a start until the host's sign-in ends. The host takes a
+    /// moment to report that it is waiting, so a start counts as waiting for
+    /// a few seconds even before it does.
+    pub fn is_auth_awaiting(&mut self) -> bool {
+        #[cfg(feature = "hosted-page")]
+        {
+            let Some((at, seen)) = self.started else {
+                return false;
+            };
+            if crate::hosted::page::has_auth_result() {
+                return true;
+            }
+            let host =
+                crate::hosted::page::value("auth.awaiting").and_then(|v| v.as_bool()) == Some(true);
+            if host {
+                self.started = Some((at, true));
+                return true;
+            }
+            if !seen && js_sys::Date::now() - at < 3000.0 {
+                return true;
+            }
+            self.started = None;
+        }
+        false
+    }
+}
+
 #[cfg(any(target_os = "android", target_os = "ios"))]
 impl Auth {
     pub(crate) fn new() -> Self {

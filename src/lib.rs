@@ -130,7 +130,7 @@ cfg_if::cfg_if! {
 cfg_if::cfg_if! {
     if #[cfg(feature = "auth")] { mod auth;
 
-    #[cfg(any(target_os = "android", target_os = "ios", desktop))]
+    #[cfg(any(target_os = "android", target_os = "ios", desktop, target_arch = "wasm32"))]
     #[allow(unused_imports, reason = "The shared facade exposes imports used only by selected platform features.")] pub use auth::Auth; }
 }
 cfg_if::cfg_if! {
@@ -267,9 +267,15 @@ pub struct NativePlugins {
     pub appearance: Signal<SystemAppearance>,
     #[cfg(all(
         feature = "auth",
-        any(target_os = "android", target_os = "ios", desktop)
+        any(
+            target_os = "android",
+            target_os = "ios",
+            desktop,
+            target_arch = "wasm32"
+        )
     ))]
-    /// Native Sign in with Apple and Google sign-in, on Android and iOS.
+    /// Native Sign in with Apple and Google sign-in, on Android and iOS, and from
+    /// a hosted page through its host. Inert on desktop and in a browser.
     pub auth: Signal<Auth>,
     /// Available on every target: the non-Android builds are inert, so callers
     /// need no cfg of their own.
@@ -346,7 +352,12 @@ impl NativePlugins {
             appearance: Signal::new(SystemAppearance::new()),
             #[cfg(all(
                 feature = "auth",
-                any(target_os = "android", target_os = "ios", desktop)
+                any(
+                    target_os = "android",
+                    target_os = "ios",
+                    desktop,
+                    target_arch = "wasm32"
+                )
             ))]
             auth: Signal::new(Auth::new()),
             #[cfg(feature = "back-button")]
