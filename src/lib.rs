@@ -92,7 +92,7 @@ pub(crate) use forward_to_host;
 
 #[cfg(any(
     all(feature = "hosted-page", target_arch = "wasm32"),
-    all(feature = "hosted-host", any(target_os = "android", target_os = "ios"))
+    all(feature = "hosted-host", not(target_arch = "wasm32"))
 ))]
 pub mod hosted;
 
@@ -201,6 +201,9 @@ cfg_if::cfg_if! {
 }
 cfg_if::cfg_if! {
     if #[cfg(feature = "storage")] { mod storage;
+
+    #[cfg(any(windows, target_os = "macos"))]
+    mod storage_desktop;
 
     #[cfg(any(target_arch = "wasm32", target_os = "android", target_os = "ios", desktop))]
     #[allow(unused_imports, reason = "The shared facade exposes imports used only by selected platform features.")] pub use storage::KeyValueStore;
@@ -661,7 +664,11 @@ mod tests {
         assert!(source.contains("pub fn new() -> Self"));
         // A store that silently discards is worse than one that says it cannot
         // help, so this plugin alone does not compile to an inert no-op.
-        assert!(source.contains("Secure storage is not implemented on desktop"));
+        assert!(source.contains("Secure storage is not implemented on Linux"));
+        // Windows and macOS: AES-GCM under a key the system keeps.
+        let desktop = include_str!("storage_desktop.rs");
+        assert!(desktop.contains("Aes256Gcm"));
+        assert!(desktop.contains("keyring::Entry"));
         // Android: Keystore-held AES-GCM, and no Tink dependency behind an
         // unmaintained library to get it.
         assert!(kotlin.contains("AndroidKeyStore"));

@@ -28,7 +28,7 @@ platform shows up as nothing happening at runtime, not as a compile error.
 | `deep-links` | yes | iOS only | n/a | Receives the URL a universal link, App Link, or custom scheme opened the app with. |
 | `in-app-purchases` | yes | iOS only | n/a | Products, purchases, subscriptions, and restore. Play Billing and StoreKit 2. |
 | `safe-area` | yes | inert: use `env()` | inert: use `env()` | The status bar, cutout and gesture-bar insets of an edge-to-edge page, as CSS variables g3-ui reads; and hiding the system bars. Started by the provider. The variables are set only on Android; iOS and browsers leave them unset and report `env(safe-area-inset-*)` correctly. |
-| `storage` | yes | iOS only | yes\* | Key-value storage. Keystore AES-GCM / Keychain. \*Web is `localStorage` and **not** encrypted. |
+| `storage` | yes | yes | yes\* | Key-value storage. Keystore AES-GCM / Keychain; on Windows and macOS, AES-GCM in a file under a key Credential Manager or the Keychain keeps. Linux reports an error. \*Web is `localStorage` and **not** encrypted. |
 | `media` | yes | iOS only | no | Background playback, lock-screen controls, and Now Playing metadata. |
 | `notifications` | yes | iOS only | no | Local notifications: now or scheduled, buttons and replies, Android channels. |
 | `foreground-service` | yes | no | no | An ongoing notification whose foreground service keeps the app running, so its buttons work from the background. Turns on `notifications`. |
@@ -37,8 +37,8 @@ platform shows up as nothing happening at runtime, not as a compile error.
 
 Desktop (Windows, macOS and Linux) has a `NativePlugins` like every other
 target, so one call site serves all of them. Its plugins are inert there
-except the clipboard, the updater, and storage, which reports an error rather
-than pretend to store.
+except the clipboard, the updater, and storage, which stores on Windows and
+macOS and reports an error on Linux rather than pretend to store.
 
 The `deep_links` module's metadata builders are not feature-gated and build
 everywhere, including on the server. Only receiving a link needs the
@@ -56,17 +56,18 @@ way `dx` does and checks the framework.
 
 ## Hosted mode
 
-An app built with the Dioxus fork's `dx build --android --hosted` (or
-`--ios --hosted`) runs its web build in the WebView, served by the native app
-around it (`dioxus-hosted`). There the page is a web build, so on its own every
-plugin would be inert or fall back to the browser. Two features connect it to
-the host's Android or iOS code:
+An app built with the Dioxus fork's `dx build --hosted` (with `--android`,
+`--ios` or `--windows`) runs its web build in the WebView, served by the
+native app around it (`dioxus-hosted`). There the page is a web build, so on
+its own every plugin would be inert or fall back to the browser. Two features
+connect it to the host's native code:
 
 - `hosted-page`, on the web build: System Back, Media, Appearance (`dark`),
   Deep Links, Clipboard and External URL send their calls to the host. A call
   returns at once; the host runs it.
-- `hosted-host`, on the Android or iOS app: mount the routes and give the
-  page its starting state. Each call runs the plugin's native code for that
+- `hosted-host`, on the Android, iOS or desktop app: mount the routes and
+  give the page its starting state. The host runs every call on one thread
+  that owns the plugins, since some (Windows' share sheet) are bound to it. Each call runs the plugin's native code for that
   platform, so it does there what the native build does (on iOS, Appearance
   reports no system theme and the page follows its own
   `prefers-color-scheme`).

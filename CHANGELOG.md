@@ -8,6 +8,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `storage` on Windows and macOS: values in a file in the app's local data
+  folder (`<local data>/<exe name>/g3-storage.json`), each AES-256-GCM
+  encrypted under a key Credential Manager or the Keychain keeps. Linux still
+  reports an error.
+
+- `hosted-host` on desktop: the hosted bridge builds for a Windows, macOS or
+  Linux host. Plugin calls now run on one thread that owns the plugins,
+  rather than under a lock from any thread.
+
 - `hosted-host` on iOS: the hosted bridge's routes and starting state build
   for an iOS host as well as an Android one, running each call on the iOS
   plugin.

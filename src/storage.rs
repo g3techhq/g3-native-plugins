@@ -92,8 +92,10 @@ pub struct KeyValueStore {
 #[cfg(target_arch = "wasm32")]
 pub struct KeyValueStore;
 
-/// The unimplemented store: every call reports an error rather than pretending
-/// to work. See the native [`KeyValueStore`].
+/// On Windows and macOS, values in a file of the app's, encrypted with a key the
+/// system keeps (Credential Manager, the Keychain); see `storage_desktop`.
+/// Elsewhere (Linux), every call reports an error rather than pretending to
+/// work. See the native [`KeyValueStore`] for the contract.
 #[cfg(desktop)]
 pub struct KeyValueStore;
 
@@ -283,14 +285,15 @@ impl KeyValueStore {
 /// - **Android:** removes the encrypted preferences.
 /// - **Web:** clears `localStorage` for the whole origin, including anything
 ///   other code on the page put there.
-/// - **macOS:** an error, like every other call there.
+/// - **Windows and macOS:** empties the app's storage file.
 /// - **Server and other targets:** `Ok(())`; nothing is stored there.
 pub fn clear_storage() -> Result<(), String> {
     #[cfg(any(
         target_arch = "wasm32",
         target_os = "android",
         target_os = "ios",
-        target_os = "macos"
+        target_os = "macos",
+        windows
     ))]
     return KeyValueStore::new().clear();
 
@@ -298,7 +301,8 @@ pub fn clear_storage() -> Result<(), String> {
         target_arch = "wasm32",
         target_os = "android",
         target_os = "ios",
-        target_os = "macos"
+        target_os = "macos",
+        windows
     )))]
     Ok(())
 }
@@ -400,7 +404,64 @@ impl KeyValueStore {
     }
 }
 
-#[cfg(desktop)]
+#[cfg(all(desktop, any(windows, target_os = "macos")))]
+impl KeyValueStore {
+    /// Construct without touching the platform; the store opens on first use.
+    ///
+    /// Public, unlike most plugins here, so an app can read its configuration
+    /// before `dioxus::launch`, when there is no context to hold a
+    /// [`crate::NativePlugins`] yet.
+    pub fn new() -> Self {
+        Self
+    }
+
+    /// Open the store: makes the app's key on the first run.
+    pub fn prepare(&mut self) -> Result<(), String> {
+        crate::storage_desktop::keys().map(|_| ())
+    }
+
+    /// Read a value, or `None` if nothing is stored under `key`.
+    pub fn get(&mut self, key: &str) -> Result<Option<String>, String> {
+        crate::storage_desktop::get(key)
+    }
+
+    /// Store a value, encrypted.
+    pub fn set(&mut self, key: &str, value: &str) -> Result<(), String> {
+        crate::storage_desktop::set(key, value)
+    }
+
+    /// The same as [`Self::set`]: the file outlives a reinstall here anyway.
+    pub fn set_durable(&mut self, key: &str, value: &str) -> Result<(), String> {
+        crate::storage_desktop::set(key, value)
+    }
+
+    /// Forget a value.
+    pub fn remove(&mut self, key: &str) -> Result<(), String> {
+        crate::storage_desktop::remove(key)
+    }
+
+    /// The same as [`Self::remove`].
+    pub fn remove_durable(&mut self, key: &str) -> Result<(), String> {
+        crate::storage_desktop::remove(key)
+    }
+
+    /// Forget every value. The key stays with the system for the next one.
+    pub fn clear(&mut self) -> Result<(), String> {
+        crate::storage_desktop::clear()
+    }
+
+    /// The keys stored, in order.
+    pub fn keys(&mut self) -> Result<Vec<String>, String> {
+        crate::storage_desktop::keys()
+    }
+
+    /// Whether anything is stored under `key`.
+    pub fn contains(&mut self, key: &str) -> Result<bool, String> {
+        Ok(self.keys()?.iter().any(|stored| stored == key))
+    }
+}
+
+#[cfg(all(desktop, not(any(windows, target_os = "macos"))))]
 impl KeyValueStore {
     /// Construct without touching the platform; the store opens on first use.
     ///
@@ -412,7 +473,7 @@ impl KeyValueStore {
     }
 
     fn unimplemented<T>() -> Result<T, String> {
-        Err("Secure storage is not implemented on desktop".to_string())
+        Err("Secure storage is not implemented on Linux".to_string())
     }
 
     /// Reports an error: there is no store here to open.

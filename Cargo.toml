@@ -47,14 +47,11 @@ web-sys = { version = "0.3", features = ["Location", "Navigator", "Storage", "Wi
 # against jni 0.21.1; asking for at least that keeps the two one crate.
 jni = "0.21.1"
 ndk-context = "0.1.1"
-# Hosted mode's host side (`hosted-host`): the plugin routes, for the Dioxus
-# fork's `dioxus-hosted` server, which is axum 0.8 on tokio.
-axum = { version = "0.8", optional = true, default-features = false, features = ["json", "tokio"] }
-futures-util = { version = "0.3", optional = true, default-features = false }
-tokio = { version = "1", optional = true, features = ["rt", "sync", "time"] }
 
-[target.'cfg(target_os="ios")'.dependencies]
-# Hosted mode's host side, as on Android.
+# Hosted mode's host side (`hosted-host`), on every native target: the plugin
+# routes, for the Dioxus fork's `dioxus-hosted` server, which is axum 0.8 on
+# tokio.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 axum = { version = "0.8", optional = true, default-features = false, features = ["json", "tokio"] }
 futures-util = { version = "0.3", optional = true, default-features = false }
 tokio = { version = "1", optional = true, features = ["rt", "sync", "time"] }
@@ -70,6 +67,14 @@ tar = { version = "0.4.44", optional = true, default-features = false }
 ureq = { version = "3.1", optional = true, default-features = false, features = ["rustls-no-provider", "_ring", "platform-verifier"] }
 # "deflate" rather than "deflate-flate2", which in 2.x forgets to turn on flate2.
 zip = { version = "2.4", optional = true, default-features = false, features = ["deflate"] }
+
+# The key-value store on Windows and macOS: values in a file, AES-256-GCM under
+# a key the system keeps (Credential Manager, Keychain). Linux has no store yet:
+# keyring's Linux backends either forget the key on reboot or need D-Bus.
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+aes-gcm = { version = "0.10", optional = true }
+dirs = { version = "6", optional = true }
+keyring = { version = "3", optional = true, features = ["apple-native", "windows-native"] }
 
 # The desktop clipboard: every target build.rs calls `desktop`. Text only, so
 # none of its image support and the image crates that come with it.
@@ -112,7 +117,7 @@ foreground-service = ["notifications"]
 push-notifications = ["notifications"]
 # Started by NativePluginsProvider: an app enabling it needs no code.
 safe-area = []
-storage = []
+storage = ["dep:aes-gcm", "dep:dirs", "dep:keyring"]
 updater = ["dep:minisign-verify", "dep:semver", "dep:flate2", "dep:tar", "dep:ureq", "dep:zip"]
 # Android: install a downloaded APK. Adds REQUEST_INSTALL_PACKAGES, which Google
 # Play restricts, so a Play build leaves it off and updates through its store
@@ -120,7 +125,8 @@ updater = ["dep:minisign-verify", "dep:semver", "dep:flate2", "dep:tar", "dep:ur
 updater-install = ["updater"]
 # Hosted mode (the Dioxus fork's `dioxus-hosted`): the app's web build runs in
 # the WebView of a native host. `hosted-page` makes the web build's plugins
-# call the host; `hosted-host` gives the Android or iOS host the routes they call.
+# call the host; `hosted-host` gives the host (Android, iOS or desktop) the
+# routes they call.
 hosted-page = [
     "dep:wasm-bindgen-futures",
     "web-sys/EventSource",

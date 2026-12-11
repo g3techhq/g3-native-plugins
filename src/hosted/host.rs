@@ -15,7 +15,7 @@
 use std::{
     collections::VecDeque,
     convert::Infallible,
-    sync::{Mutex, MutexGuard, OnceLock, PoisonError},
+    sync::{Mutex, OnceLock, PoisonError, mpsc},
     time::Duration,
 };
 
@@ -48,36 +48,68 @@ struct Plugins {
     media: crate::Media,
 }
 
-fn plugins() -> MutexGuard<'static, Plugins> {
-    static PLUGINS: OnceLock<Mutex<Plugins>> = OnceLock::new();
-    PLUGINS
-        .get_or_init(|| {
-            Mutex::new(Plugins {
-                #[cfg(feature = "appearance")]
-                appearance: crate::SystemAppearance::new(),
-                #[cfg(feature = "back-button")]
-                back_button: crate::BackButton::new(),
-                #[cfg(feature = "clipboard")]
-                clipboard: crate::Clipboard::new(),
-                #[cfg(feature = "deep-links")]
-                deep_links: crate::DeepLinks::new(),
-                #[cfg(feature = "external-url")]
-                external_url: crate::ExternalUrl::new(),
-                #[cfg(feature = "media")]
-                media: crate::Media::new(),
+impl Plugins {
+    fn new() -> Self {
+        Self {
+            #[cfg(feature = "appearance")]
+            appearance: crate::SystemAppearance::new(),
+            #[cfg(feature = "back-button")]
+            back_button: crate::BackButton::new(),
+            #[cfg(feature = "clipboard")]
+            clipboard: crate::Clipboard::new(),
+            #[cfg(feature = "deep-links")]
+            deep_links: crate::DeepLinks::new(),
+            #[cfg(feature = "external-url")]
+            external_url: crate::ExternalUrl::new(),
+            #[cfg(feature = "media")]
+            media: crate::Media::new(),
+        }
+    }
+}
+
+type Job = Box<dyn FnOnce(&mut Plugins) + Send>;
+
+/// Runs `job` on the plugins, on the one thread that owns them. Some plugin
+/// handles are bound to the thread that made them (COM objects on Windows), so
+/// they never move; calls run one at a time, in order. `None` if that thread
+/// is gone. Never call it from inside a job.
+fn run<R: Send + 'static>(job: impl FnOnce(&mut Plugins) -> R + Send + 'static) -> Option<R> {
+    static JOBS: OnceLock<Mutex<mpsc::Sender<Job>>> = OnceLock::new();
+    let jobs = JOBS.get_or_init(|| {
+        let (send, receive) = mpsc::channel::<Job>();
+        std::thread::Builder::new()
+            .name("g3-plugins".into())
+            .spawn(move || {
+                let mut plugins = Plugins::new();
+                for job in receive {
+                    job(&mut plugins);
+                }
             })
-        })
-        .lock()
+            .expect("the plugin thread starts");
+        Mutex::new(send)
+    });
+    let (answer, answered) = mpsc::channel();
+    let job: Job = Box::new(move |plugins| {
+        let _ = answer.send(job(plugins));
+    });
+    jobs.lock()
         .unwrap_or_else(PoisonError::into_inner)
+        .send(job)
+        .ok()?;
+    answered.recv().ok()
 }
 
 /// What the page reads synchronously, as the host sees it now.
 fn values() -> Map<String, Value> {
-    #[allow(unused_mut, reason = "Empty without the appearance plugin.")]
-    let mut values = Map::new();
-    #[cfg(feature = "appearance")]
-    values.insert("appearance.dark".into(), json!(plugins().appearance.dark()));
-    values
+    run(|plugins| {
+        let _ = &plugins;
+        #[allow(unused_mut, reason = "Empty without the appearance plugin.")]
+        let mut values = Map::new();
+        #[cfg(feature = "appearance")]
+        values.insert("appearance.dark".into(), json!(plugins.appearance.dark()));
+        values
+    })
+    .unwrap_or_default()
 }
 
 /// The page's starting state: give it to the host with
@@ -126,8 +158,18 @@ fn number(args: &Value, key: &str) -> i32 {
 
 /// Runs one of the page's calls on the matching native plugin.
 fn dispatch(plugin: &str, method: &str, args: &Value) -> Result<(), String> {
-    let _ = (method, args);
-    let mut plugins = plugins();
+    let (plugin, method, args) = (plugin.to_owned(), method.to_owned(), args.clone());
+    run(move |plugins| dispatch_on(plugins, &plugin, &method, &args))
+        .unwrap_or_else(|| Err("The app's plugins have stopped.".into()))
+}
+
+fn dispatch_on(
+    plugins: &mut Plugins,
+    plugin: &str,
+    method: &str,
+    args: &Value,
+) -> Result<(), String> {
+    let _ = (&plugins, method, args);
     match plugin {
         #[cfg(feature = "appearance")]
         "appearance" => match method {
@@ -195,15 +237,21 @@ fn watcher() -> &'static Watcher {
         tokio::spawn(async {
             let mut last = Map::new();
             #[cfg(feature = "deep-links")]
-            let _ = tokio::task::spawn_blocking(|| plugins().deep_links.prepare()).await;
+            let _ =
+                tokio::task::spawn_blocking(|| run(|plugins| plugins.deep_links.prepare())).await;
             loop {
                 let (now, links) = tokio::task::spawn_blocking(|| {
-                    #[allow(unused_mut, reason = "Empty without the deep-links plugin.")]
-                    let mut links = Vec::new();
-                    #[cfg(feature = "deep-links")]
-                    while let Ok(Some(link)) = plugins().deep_links.take_link() {
-                        links.push(link);
-                    }
+                    let links = run(|plugins| {
+                        let _ = &plugins;
+                        #[allow(unused_mut, reason = "Empty without the deep-links plugin.")]
+                        let mut links = Vec::new();
+                        #[cfg(feature = "deep-links")]
+                        while let Ok(Some(link)) = plugins.deep_links.take_link() {
+                            links.push(link);
+                        }
+                        links
+                    })
+                    .unwrap_or_default();
                     (values(), links)
                 })
                 .await
