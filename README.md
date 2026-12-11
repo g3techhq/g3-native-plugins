@@ -63,24 +63,23 @@ its own every plugin would be inert or fall back to the browser. Two features
 connect it to the host's native code:
 
 - `hosted-page`, on the web build: System Back, Media, Appearance (`dark`),
-  Deep Links, Clipboard and External URL send their calls to the host. A call
-  returns at once; the host runs it.
-- `hosted-host`, on the Android, iOS or desktop app: mount the routes and
-  give the page its starting state. The host runs every call on one thread
+  Deep Links, Clipboard, External URL and the Updater send their calls to the
+  host. A call returns at once; the host runs it. What the page reads
+  synchronously (dark mode, the updater's state and version) comes from the
+  host's snapshot, kept current by its event stream.
+- `hosted-host`, on the Android, iOS or desktop app: registers the routes
+  and the page's starting state with `dioxus-hosted`, which mounts them; the
+  app writes nothing for it. The host runs every call on one thread
   that owns the plugins, since some (Windows' share sheet) are bound to it. Each call runs the plugin's native code for that
   platform, so it does there what the native build does (on iOS, Appearance
   reports no system theme and the page follows its own
   `prefers-color-scheme`).
 
-```rust,ignore
-let config = dioxus::hosted::HostConfig::new("com.example.app")
-    .with_routes(g3_native_plugins::hosted::router())
-    .with_startup_fn("plugins", g3_native_plugins::hosted::startup);
-```
 
 g3-route-transitions' `hosted` feature turns its native Back hook on for the
 page. Not bridged yet: Safe Area (the WebView's own `env()` insets are right),
-Storage (the page keeps `localStorage`), and the updater.
+and Storage (the page keeps `localStorage`; reach the host's store from a
+`#[host]` function).
 
 ## Install
 

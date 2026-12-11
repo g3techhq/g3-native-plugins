@@ -2,9 +2,9 @@
 //! answering the page's plugin calls with the same Android or iOS code the
 //! native build uses.
 //!
-//! Mount [`router`] on the host (`dioxus_hosted::HostConfig::with_routes`) and
-//! give the page its starting state with [`startup`]
-//! (`with_startup_fn("plugins", g3_native_plugins::hosted::startup)`).
+//! The host mounts [`router`] and gives the page [`startup`] by itself: both
+//! are registered with `dioxus-hosted` here, so an app only turns the
+//! `hosted-host` feature on.
 //!
 //! - `POST /__g3/native/{plugin}/{method}` runs a command. The page never
 //!   waits for it, so a slow call on the native side cannot stall the page.
@@ -46,6 +46,8 @@ struct Plugins {
     external_url: crate::ExternalUrl,
     #[cfg(feature = "media")]
     media: crate::Media,
+    #[cfg(feature = "updater")]
+    updater: crate::Updater,
 }
 
 impl Plugins {
@@ -63,6 +65,8 @@ impl Plugins {
             external_url: crate::ExternalUrl::new(),
             #[cfg(feature = "media")]
             media: crate::Media::new(),
+            #[cfg(feature = "updater")]
+            updater: crate::Updater::new(),
         }
     }
 }
@@ -103,19 +107,38 @@ fn run<R: Send + 'static>(job: impl FnOnce(&mut Plugins) -> R + Send + 'static) 
 fn values() -> Map<String, Value> {
     run(|plugins| {
         let _ = &plugins;
-        #[allow(unused_mut, reason = "Empty without the appearance plugin.")]
+        #[allow(
+            unused_mut,
+            reason = "Empty without the appearance and updater plugins."
+        )]
         let mut values = Map::new();
         #[cfg(feature = "appearance")]
         values.insert("appearance.dark".into(), json!(plugins.appearance.dark()));
+        // The page polls these as it would the updater itself; the stream carries each change.
+        #[cfg(feature = "updater")]
+        {
+            values.insert("updater.state".into(), json!(plugins.updater.state()));
+            values.insert(
+                "updater.version".into(),
+                json!(plugins.updater.current_version()),
+            );
+        }
         values
     })
     .unwrap_or_default()
 }
 
-/// The page's starting state: give it to the host with
-/// `with_startup_fn("plugins", g3_native_plugins::hosted::startup)`.
+/// The page's starting state, under `window.__g3host.app.plugins`.
 pub fn startup() -> Value {
     Value::Object(values())
+}
+
+dioxus::hosted::__private::inventory::submit! {
+    dioxus::hosted::HostRoutes(router)
+}
+
+dioxus::hosted::__private::inventory::submit! {
+    dioxus::hosted::HostStartup { key: "plugins", value: startup }
 }
 
 /// The plugin routes. Starts the host's watcher on first use.
@@ -218,6 +241,13 @@ fn dispatch_on(
                 _ => Err(format!("media has no {method}")),
             }
         }
+        #[cfg(feature = "updater")]
+        "updater" => match method {
+            "start_check" => plugins.updater.start_check(),
+            "start_download" => plugins.updater.start_download(),
+            "install" => plugins.updater.install(),
+            _ => Err(format!("updater has no {method}")),
+        },
         _ => Err(format!("no hosted plugin {plugin}")),
     }
 }

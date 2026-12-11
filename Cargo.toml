@@ -135,7 +135,7 @@ hosted-page = [
     "web-sys/RequestInit",
     "web-sys/Response",
 ]
-hosted-host = ["dep:axum", "dep:futures-util", "dep:tokio"]
+hosted-host = ["dioxus/hosted", "dep:axum", "dep:futures-util", "dep:tokio"]
 
 [patch.crates-io]
 # Dioxus fork (upstream main + g3 commits; see G3-PATCHES.md there). Local

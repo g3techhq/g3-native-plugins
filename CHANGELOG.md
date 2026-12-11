@@ -8,6 +8,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- The updater in a hosted page: `state()` and `current_version()` read the
+  host's, and `start_check`, `start_download` and `install` run there, so
+  g3-brand's update prompt works in a hosted app. `Update`,
+  `DownloadProgress` and `UpdaterState` are now `Serialize` and
+  `Deserialize`.
+
+- `hosted-host` registers the bridge's routes and the page's starting state
+  with `dioxus-hosted` itself (it turns on `dioxus/hosted`): an app no
+  longer mounts `hosted::router` or passes `hosted::startup`.
+
 - `storage` on Windows and macOS: values in a file in the app's local data
   folder (`<local data>/<exe name>/g3-storage.json`), each AES-256-GCM
   encrypted under a key Credential Manager or the Keychain keeps. Linux still

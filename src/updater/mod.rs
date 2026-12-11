@@ -123,7 +123,7 @@ impl UpdaterConfig {
 }
 
 /// A newer release the update server offered.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Update {
     /// The version on offer.
     pub version: String,
@@ -140,7 +140,7 @@ pub struct Update {
 }
 
 /// How far a download has got.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct DownloadProgress {
     /// Bytes received so far.
     pub bytes_done: u64,
@@ -149,7 +149,7 @@ pub struct DownloadProgress {
 }
 
 /// What the updater is doing, for the UI to poll.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum UpdaterState {
     /// Nothing asked for yet.
     #[default]
@@ -478,38 +478,54 @@ impl Updater {
     target_os = "linux"
 )))]
 impl Updater {
-    /// The inert updater: the web build, where a deploy is the update.
+    /// The inert updater: the web build, where a deploy is the update. A hosted page's updater
+    /// is its host's: the calls go there, and the state comes back with the host's snapshot.
     pub fn new() -> Self {
         Self
     }
 
-    /// No-op.
+    /// No-op: the host configures its own updater.
     pub fn configure(&mut self, _config: UpdaterConfig) -> Result<(), String> {
         Ok(())
     }
 
-    /// Always `None`.
+    /// `None` in a browser; the host's version in a hosted page.
     pub fn current_version(&mut self) -> Option<String> {
+        #[cfg(all(feature = "hosted-page", target_arch = "wasm32"))]
+        return crate::hosted::page::value("updater.version")
+            .and_then(|version| version.as_str().map(str::to_owned));
+        #[cfg(not(all(feature = "hosted-page", target_arch = "wasm32")))]
         None
     }
 
-    /// No-op: the state stays [`UpdaterState::Idle`].
+    /// No-op in a browser: the state stays [`UpdaterState::Idle`].
     pub fn start_check(&mut self) -> Result<(), String> {
+        crate::forward_to_host!("updater", "start_check", {});
+        #[allow(unreachable_code, reason = "A hosted page has already returned.")]
         Ok(())
     }
 
-    /// No-op.
+    /// No-op in a browser.
     pub fn start_download(&mut self) -> Result<(), String> {
+        crate::forward_to_host!("updater", "start_download", {});
+        #[allow(unreachable_code, reason = "A hosted page has already returned.")]
         Ok(())
     }
 
-    /// No-op.
+    /// No-op in a browser.
     pub fn install(&mut self) -> Result<(), String> {
+        crate::forward_to_host!("updater", "install", {});
+        #[allow(unreachable_code, reason = "A hosted page has already returned.")]
         Ok(())
     }
 
-    /// Always [`UpdaterState::Idle`].
+    /// [`UpdaterState::Idle`] in a browser; the host's state in a hosted page.
     pub fn state(&mut self) -> UpdaterState {
+        #[cfg(all(feature = "hosted-page", target_arch = "wasm32"))]
+        return crate::hosted::page::value("updater.state")
+            .and_then(|state| serde_json::from_value(state).ok())
+            .unwrap_or_default();
+        #[cfg(not(all(feature = "hosted-page", target_arch = "wasm32")))]
         UpdaterState::Idle
     }
 }
