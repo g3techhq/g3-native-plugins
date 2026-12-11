@@ -8,6 +8,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Hosted mode, for an app whose web build runs in the WebView of a native host
+  (the Dioxus fork's `dioxus-hosted`). `hosted-page` makes the web build's
+  System Back, Media, Appearance, Deep Links, Clipboard and External URL
+  plugins call the host instead of being inert; `hosted-host` gives the
+  Android host the routes they call (`hosted::router`) and the page's starting
+  state (`hosted::startup`). Calls never wait for an answer; what the page
+  reads synchronously (dark mode, links the app was opened with) comes from a
+  snapshot at load and an event stream after it.
+
 - `auth`: Google sign-in on iOS. `start_google_auth` and
   `start_google_auth_with_nonce` take the app's **iOS** OAuth client id there
   and run Google's authorization code + PKCE flow in

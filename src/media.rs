@@ -198,22 +198,31 @@ impl Media {
     }
 
     /// No-op preparation on targets without native media-session support.
+    /// In a hosted page, every call here goes to the host's media session.
     pub fn prepare(&mut self) -> Result<(), String> {
+        crate::forward_to_host!("media", "prepare", {});
+        #[allow(unreachable_code, reason = "A hosted page has already returned.")]
         Ok(())
     }
 
     /// No-op picture-in-picture request on unsupported targets.
     pub fn enter_picture_in_picture(&mut self, _width: i32, _height: i32) -> Result<(), String> {
+        crate::forward_to_host!("media", "enter_picture_in_picture", { "width": _width, "height": _height });
+        #[allow(unreachable_code, reason = "A hosted page has already returned.")]
         Ok(())
     }
 
     /// No-op orientation request on unsupported targets.
     pub fn set_orientation(&mut self, _orientation: impl Into<String>) -> Result<(), String> {
+        crate::forward_to_host!("media", "set_orientation", { "orientation": _orientation.into() });
+        #[allow(unreachable_code, reason = "A hosted page has already returned.")]
         Ok(())
     }
 
     /// No-op system-bar request on unsupported targets.
     pub fn set_system_bars_hidden(&mut self, _hidden: bool) -> Result<(), String> {
+        crate::forward_to_host!("media", "set_system_bars_hidden", { "hidden": _hidden });
+        #[allow(unreachable_code, reason = "A hosted page has already returned.")]
         Ok(())
     }
 
@@ -223,11 +232,15 @@ impl Media {
         _active: bool,
         _title: impl Into<String>,
     ) -> Result<(), String> {
+        crate::forward_to_host!("media", "set_playback_active", { "active": _active, "title": _title.into() });
+        #[allow(unreachable_code, reason = "A hosted page has already returned.")]
         Ok(())
     }
 
     /// No-op playback clear on unsupported targets.
     pub fn clear_playback(&mut self) -> Result<(), String> {
+        crate::forward_to_host!("media", "clear_playback", {});
+        #[allow(unreachable_code, reason = "A hosted page has already returned.")]
         Ok(())
     }
 }

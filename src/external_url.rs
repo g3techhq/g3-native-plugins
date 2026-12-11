@@ -106,8 +106,11 @@ impl ExternalUrl {
             .map(|_| ())
     }
 
-    /// Navigate the browser to an external URL.
+    /// Navigate the browser to an external URL. A hosted page asks the host
+    /// to open it in the system's browser.
     pub fn open(&mut self, url: &str) -> Result<(), String> {
+        crate::forward_to_host!("external_url", "open", { "url": url });
+        #[allow(unreachable_code, reason = "A hosted page has already returned.")]
         let window = web_sys::window().ok_or_else(|| "Window is not available".to_string())?;
         window
             .location()

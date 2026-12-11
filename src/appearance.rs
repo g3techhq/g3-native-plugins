@@ -51,7 +51,12 @@ impl SystemAppearance {
             Some(answer == "true")
         }
 
+        // The host asks Android, as above, and tells the page.
+        #[cfg(all(feature = "hosted-page", target_arch = "wasm32"))]
+        return crate::hosted::page::value("appearance.dark").and_then(|dark| dark.as_bool());
+
         #[cfg(not(target_os = "android"))]
+        #[allow(unreachable_code, reason = "A hosted page has already returned.")]
         None
     }
 
@@ -76,8 +81,12 @@ impl SystemAppearance {
 
         #[cfg(not(target_os = "android"))]
         {
-            let _ = dark;
-            Ok(())
+            crate::forward_to_host!("appearance", "set_dark_bar_icons", { "dark": dark });
+            #[allow(unreachable_code, reason = "A hosted page has already returned.")]
+            {
+                let _ = dark;
+                Ok(())
+            }
         }
     }
 

@@ -159,8 +159,12 @@ impl DeepLinks {
         Ok(())
     }
 
-    /// Always `None`: nothing on these targets queues a link.
+    /// Always `None`: nothing on these targets queues a link, except a hosted
+    /// page, whose host passes on the links the app was opened with.
     pub fn take_link(&mut self) -> Result<Option<String>, String> {
+        #[cfg(all(feature = "hosted-page", target_arch = "wasm32"))]
+        return Ok(crate::hosted::page::take_link());
+        #[allow(unreachable_code, reason = "A hosted page has already returned.")]
         Ok(None)
     }
 }

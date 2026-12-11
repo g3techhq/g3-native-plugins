@@ -214,13 +214,30 @@ impl BackButton {
 
     /// Recorded but inert: the browser owns back on the web, and desktop has no
     /// system back gesture to take.
+    ///
+    /// In a hosted page the host's Back plugin takes it, and sends Back into
+    /// the page as on Android. Only a change is sent: route hooks call this
+    /// after every render.
     pub fn set_intercepting(&mut self, intercepting: bool) -> Result<(), String> {
         self.intercepting = intercepting;
+        #[cfg(all(feature = "hosted-page", target_arch = "wasm32"))]
+        {
+            use std::sync::atomic::{AtomicU8, Ordering};
+            // 0 off, 1 on, anything else not sent yet. One page, one Back.
+            static SENT: AtomicU8 = AtomicU8::new(u8::MAX);
+            if SENT.swap(u8::from(intercepting), Ordering::Relaxed) != u8::from(intercepting) {
+                crate::forward_to_host!("back_button", "set_intercepting", { "intercepting": intercepting });
+            }
+        }
+        #[allow(unreachable_code, reason = "A hosted page has already returned.")]
         Ok(())
     }
 
-    /// No-op counterpart to Android's one-press fallthrough.
+    /// No-op counterpart to Android's one-press fallthrough, except in a
+    /// hosted page, where the host lets the press through.
     pub fn fall_through(&mut self) -> Result<(), String> {
+        crate::forward_to_host!("back_button", "fall_through", {});
+        #[allow(unreachable_code, reason = "A hosted page has already returned.")]
         Ok(())
     }
 

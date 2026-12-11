@@ -241,8 +241,11 @@ impl Clipboard {
         Self
     }
 
-    /// Copies `text` with the browser Clipboard API.
+    /// Copies `text` with the browser Clipboard API, or in a hosted page with
+    /// the host's clipboard.
     pub fn copy_to_clipboard(&mut self, text: String) -> Result<(), String> {
+        crate::forward_to_host!("clipboard", "copy", { "text": text });
+        #[allow(unreachable_code, reason = "A hosted page has already returned.")]
         let window = web_sys::window().ok_or_else(|| "Window is not available".to_string())?;
         let navigator = window.navigator();
         let clipboard = js_sys::Reflect::get(&navigator, &"clipboard".into())
@@ -257,8 +260,11 @@ impl Clipboard {
         Ok(())
     }
 
-    /// Shares `text` with the Web Share API, falling back to copying it.
+    /// Shares `text` with the Web Share API, falling back to copying it. A
+    /// hosted page opens the host's share sheet.
     pub fn share(&mut self, text: String) -> Result<(), String> {
+        crate::forward_to_host!("clipboard", "share", { "text": text });
+        #[allow(unreachable_code, reason = "A hosted page has already returned.")]
         let window = web_sys::window().ok_or_else(|| "Window is not available".to_string())?;
         let navigator = window.navigator();
         let share = js_sys::Reflect::get(&navigator, &"share".into())
@@ -282,6 +288,9 @@ impl Clipboard {
     /// Whether the browser has the Web Share API, without which
     /// [`Self::share`] copies instead. Desktop Firefox, for one, has none.
     pub fn has_share_sheet(&self) -> bool {
+        if cfg!(feature = "hosted-page") {
+            return true;
+        }
         web_sys::window()
             .and_then(|window| js_sys::Reflect::get(&window.navigator(), &"share".into()).ok())
             .is_some_and(|share| share.is_function())

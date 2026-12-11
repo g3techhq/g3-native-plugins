@@ -54,6 +54,29 @@ features and `src/ios/Package.swift` compiles only those sources; nothing is
 needed in the app. `scripts/check-swift-subset.sh` builds a feature set the
 way `dx` does and checks the framework.
 
+## Hosted mode
+
+An app built with the Dioxus fork's `dx build --android --hosted` runs its web
+build in the WebView, served by the native app around it (`dioxus-hosted`).
+There the page is a web build, so on its own every plugin would be inert or
+fall back to the browser. Two features connect it to the host's Android code:
+
+- `hosted-page`, on the web build: System Back, Media, Appearance (`dark`),
+  Deep Links, Clipboard and External URL send their calls to the host. A call
+  returns at once; the host runs it.
+- `hosted-host`, on the Android app: mount the routes and give the page its
+  starting state.
+
+```rust,ignore
+let config = dioxus::hosted::HostConfig::new("com.example.app")
+    .with_routes(g3_native_plugins::hosted::router())
+    .with_startup_fn("plugins", g3_native_plugins::hosted::startup);
+```
+
+g3-route-transitions' `hosted` feature turns its native Back hook on for the
+page. Not bridged yet: Safe Area (the WebView's own `env()` insets are right),
+Storage (the page keeps `localStorage`), and the updater.
+
 ## Install
 
 ### Installed app version
