@@ -63,8 +63,8 @@ its own every plugin would be inert or fall back to the browser. Two features
 connect it to the host's native code:
 
 - `hosted-page`, on the web build: System Back, Media, Appearance (`dark`),
-  Deep Links, Clipboard, External URL, the Updater and Auth (Google and Apple
-  sign-in) send their calls to the host. A call returns at once; the host runs it. What the page reads
+  Deep Links, Clipboard, External URL, the Updater, App Info and Auth (Google and
+  Apple sign-in) send their calls to the host. A call returns at once; the host runs it. What the page reads
   synchronously (dark mode, the updater's state and version) comes from the
   host's snapshot, kept current by its event stream.
 - `hosted-host`, on the Android, iOS or desktop app: registers the routes

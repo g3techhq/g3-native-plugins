@@ -46,10 +46,15 @@ impl State {
 
 /// A value the host reported, such as `appearance.dark`.
 #[cfg_attr(
-    not(any(feature = "appearance", feature = "auth", feature = "updater")),
+    not(any(
+        feature = "appearance",
+        feature = "app-info",
+        feature = "auth",
+        feature = "updater"
+    )),
     expect(
         dead_code,
-        reason = "only the appearance, auth and updater plugins read values"
+        reason = "only the appearance, app-info, auth and updater plugins read values"
     )
 )]
 pub(crate) fn value(key: &str) -> Option<Value> {
@@ -88,6 +93,7 @@ pub(crate) fn has_auth_result() -> bool {
 }
 
 /// Asks the host to run `plugin`'s `method` with `args`, without waiting.
+#[allow(dead_code, reason = "Only the plugins that forward calls use it.")]
 pub(crate) fn command(plugin: &str, method: &str, args: Value) {
     let url = format!("/__g3/native/{plugin}/{method}");
     wasm_bindgen_futures::spawn_local(async move {

@@ -139,7 +139,15 @@ fn values() -> Map<String, Value> {
 
 /// The page's starting state, under `window.__g3host.app.plugins`.
 pub fn startup() -> Value {
-    Value::Object(values())
+    #[allow(unused_mut, reason = "Only app-info adds to the live values.")]
+    let mut values = values();
+    // The installed app does not change while it runs, so only the page's
+    // first snapshot carries it.
+    #[cfg(feature = "app-info")]
+    if let Ok(Some(info)) = crate::installed_app_info() {
+        values.insert("app_info".into(), json!(info));
+    }
+    Value::Object(values)
 }
 
 dioxus::hosted::__private::inventory::submit! {

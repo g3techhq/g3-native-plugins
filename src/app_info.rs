@@ -38,7 +38,8 @@ fn decode(value: &str) -> Result<AppInfo, String> {
     Ok(info)
 }
 
-/// Read the installed package metadata. Returns `None` on web/desktop/server.
+/// Read the installed package metadata. Returns `None` on web/desktop/server;
+/// a hosted page gets its host's, from the snapshot it loaded with.
 ///
 /// Call from a handler or effect on mobile, not during SSR. No provider context
 /// or permission request is needed. Never substitute a content-bundle version
@@ -62,7 +63,16 @@ pub fn installed_app_info() -> Result<Option<AppInfo>, String> {
         decode(&value).map(Some)
     }
 
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[cfg(all(feature = "hosted-page", target_arch = "wasm32"))]
+    return Ok(
+        crate::hosted::page::value("app_info").and_then(|info| serde_json::from_value(info).ok())
+    );
+
+    #[cfg(not(any(
+        target_os = "android",
+        target_os = "ios",
+        all(feature = "hosted-page", target_arch = "wasm32")
+    )))]
     {
         Ok(None)
     }

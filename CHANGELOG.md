@@ -8,6 +8,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `app-info` in a hosted page: `installed_app_info()` answers with the
+  host's installed version and build, from the snapshot the page loads with.
+
 - `auth` in a hosted page: Google and Apple sign-in start on the host, which
   runs the platform's native flow, and the credential comes back once over
   the host's event stream to `poll_auth_result`. `NativePlugins::auth` is
