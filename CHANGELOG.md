@@ -8,6 +8,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `hosted-host` on iOS: the hosted bridge's routes and starting state build
+  for an iOS host as well as an Android one, running each call on the iOS
+  plugin.
+
 - Hosted mode, for an app whose web build runs in the WebView of a native host
   (the Dioxus fork's `dioxus-hosted`). `hosted-page` makes the web build's
   System Back, Media, Appearance, Deep Links, Clipboard and External URL

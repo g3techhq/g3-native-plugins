@@ -56,16 +56,20 @@ way `dx` does and checks the framework.
 
 ## Hosted mode
 
-An app built with the Dioxus fork's `dx build --android --hosted` runs its web
-build in the WebView, served by the native app around it (`dioxus-hosted`).
-There the page is a web build, so on its own every plugin would be inert or
-fall back to the browser. Two features connect it to the host's Android code:
+An app built with the Dioxus fork's `dx build --android --hosted` (or
+`--ios --hosted`) runs its web build in the WebView, served by the native app
+around it (`dioxus-hosted`). There the page is a web build, so on its own every
+plugin would be inert or fall back to the browser. Two features connect it to
+the host's Android or iOS code:
 
 - `hosted-page`, on the web build: System Back, Media, Appearance (`dark`),
   Deep Links, Clipboard and External URL send their calls to the host. A call
   returns at once; the host runs it.
-- `hosted-host`, on the Android app: mount the routes and give the page its
-  starting state.
+- `hosted-host`, on the Android or iOS app: mount the routes and give the
+  page its starting state. Each call runs the plugin's native code for that
+  platform, so it does there what the native build does (on iOS, Appearance
+  reports no system theme and the page follows its own
+  `prefers-color-scheme`).
 
 ```rust,ignore
 let config = dioxus::hosted::HostConfig::new("com.example.app")

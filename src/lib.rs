@@ -92,7 +92,7 @@ pub(crate) use forward_to_host;
 
 #[cfg(any(
     all(feature = "hosted-page", target_arch = "wasm32"),
-    all(feature = "hosted-host", target_os = "android")
+    all(feature = "hosted-host", any(target_os = "android", target_os = "ios"))
 ))]
 pub mod hosted;
 

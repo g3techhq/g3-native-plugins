@@ -53,6 +53,12 @@ axum = { version = "0.8", optional = true, default-features = false, features = 
 futures-util = { version = "0.3", optional = true, default-features = false }
 tokio = { version = "1", optional = true, features = ["rt", "sync", "time"] }
 
+[target.'cfg(target_os="ios")'.dependencies]
+# Hosted mode's host side, as on Android.
+axum = { version = "0.8", optional = true, default-features = false, features = ["json", "tokio"] }
+futures-util = { version = "0.3", optional = true, default-features = false }
+tokio = { version = "1", optional = true, features = ["rt", "sync", "time"] }
+
 # The desktop updater fetches with its own client, since there is no platform
 # one to call. ring rather than aws-lc-rs, so Windows needs no CMake or NASM,
 # and the OS verifier rather than webpki-roots, so a machine's own trusted
@@ -114,7 +120,7 @@ updater = ["dep:minisign-verify", "dep:semver", "dep:flate2", "dep:tar", "dep:ur
 updater-install = ["updater"]
 # Hosted mode (the Dioxus fork's `dioxus-hosted`): the app's web build runs in
 # the WebView of a native host. `hosted-page` makes the web build's plugins
-# call the host; `hosted-host` gives the Android host the routes they call.
+# call the host; `hosted-host` gives the Android or iOS host the routes they call.
 hosted-page = [
     "dep:wasm-bindgen-futures",
     "web-sys/EventSource",

@@ -1,13 +1,13 @@
 //! The host's half of the hosted bridge: the native app beside the WebView,
-//! answering the page's plugin calls with the same Android code the native
-//! build uses.
+//! answering the page's plugin calls with the same Android or iOS code the
+//! native build uses.
 //!
 //! Mount [`router`] on the host (`dioxus_hosted::HostConfig::with_routes`) and
 //! give the page its starting state with [`startup`]
 //! (`with_startup_fn("plugins", g3_native_plugins::hosted::startup)`).
 //!
 //! - `POST /__g3/native/{plugin}/{method}` runs a command. The page never
-//!   waits for it, so a slow call on Android's side cannot stall the page.
+//!   waits for it, so a slow call on the native side cannot stall the page.
 //! - `GET /__g3/events` is a server-sent event stream: the values the page
 //!   reads synchronously, whenever they change, and links the app was opened
 //!   with. The host watches for those itself, so the page polls nothing.
@@ -124,7 +124,7 @@ fn number(args: &Value, key: &str) -> i32 {
         .unwrap_or_default()
 }
 
-/// Runs one of the page's calls on the matching Android plugin.
+/// Runs one of the page's calls on the matching native plugin.
 fn dispatch(plugin: &str, method: &str, args: &Value) -> Result<(), String> {
     let _ = (method, args);
     let mut plugins = plugins();
