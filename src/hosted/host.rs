@@ -48,6 +48,8 @@ struct Plugins {
     external_url: crate::ExternalUrl,
     #[cfg(feature = "media")]
     media: crate::Media,
+    #[cfg(feature = "safe-area")]
+    safe_area: crate::SafeArea,
     #[cfg(feature = "updater")]
     updater: crate::Updater,
 }
@@ -69,6 +71,8 @@ impl Plugins {
             external_url: crate::ExternalUrl::new(),
             #[cfg(feature = "media")]
             media: crate::Media::new(),
+            #[cfg(feature = "safe-area")]
+            safe_area: crate::SafeArea::new(),
             #[cfg(feature = "updater")]
             updater: crate::Updater::new(),
         }
@@ -282,6 +286,12 @@ fn dispatch_on(
                 _ => Err(format!("media has no {method}")),
             }
         }
+        #[cfg(feature = "safe-area")]
+        "safe_area" => match method {
+            "start" => plugins.safe_area.start(),
+            "set_bars_hidden" => plugins.safe_area.set_bars_hidden(flag(args, "hidden")),
+            _ => Err(format!("safe_area has no {method}")),
+        },
         #[cfg(feature = "updater")]
         "updater" => match method {
             "start_check" => plugins.updater.start_check(),

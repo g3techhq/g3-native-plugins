@@ -12,7 +12,8 @@
 //! as `var(--g3-safe-area-top, env(safe-area-inset-top))`.
 //!
 //! [`NativePluginsProvider`](crate::NativePluginsProvider) starts it, so an
-//! app enabling the feature needs no code.
+//! app enabling the feature needs no code. A hosted page forwards both calls
+//! to its host, whose WebView is the one with the insets.
 
 /// Declared for its side effect: this is what tells `dx` to build and bundle
 /// the Kotlin module. Android calls go through [`crate::android_bridge`].
@@ -46,12 +47,15 @@ impl SafeArea {
     /// a cutout, the bars hidden or shown). Safe to call again: the page gets
     /// the current values, which is what a reloaded page needs.
     pub fn start(&mut self) -> Result<(), String> {
+        crate::forward_to_host!("safe_area", "start", {});
+
         #[cfg(target_os = "android")]
         {
             self.plugin()?.keep_unit("startFromRust")
         }
 
         #[cfg(not(target_os = "android"))]
+        #[allow(unreachable_code, reason = "A hosted page has already returned.")]
         Ok(())
     }
 
@@ -59,6 +63,8 @@ impl SafeArea {
     /// swipe from the edge shows them for a moment, and the published insets
     /// drop to 0, so the page fills the screen. Inert outside Android.
     pub fn set_bars_hidden(&mut self, hidden: bool) -> Result<(), String> {
+        crate::forward_to_host!("safe_area", "set_bars_hidden", { "hidden": hidden });
+
         #[cfg(target_os = "android")]
         {
             self.plugin()?
@@ -66,6 +72,7 @@ impl SafeArea {
         }
 
         #[cfg(not(target_os = "android"))]
+        #[allow(unreachable_code, reason = "A hosted page has already returned.")]
         {
             let _ = hidden;
             Ok(())

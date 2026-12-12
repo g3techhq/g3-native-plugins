@@ -8,6 +8,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `safe-area` in a hosted page: `start` and `set_bars_hidden` run on the
+  host, so the page gets the `--g3-safe-area-*` insets and can hide the
+  system bars as a native build does.
+
 - Every plugin handle has a public `new()` (and `Default`), so code outside a
   component can hold one: a `#[host]` function in a hosted app, which has no
   Dioxus runtime for `NativePlugins`' signals. Each still opens its platform

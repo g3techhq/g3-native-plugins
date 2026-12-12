@@ -77,8 +77,9 @@ connect it to the host's native code:
 
 
 g3-route-transitions' `hosted` feature turns its native Back hook on for the
-page. Not bridged yet: Safe Area (the WebView's own `env()` insets are right),
-and Storage (the page keeps `localStorage`; reach the host's store from a
+page. Safe Area is bridged: the host's Android WebView reports `env()` insets
+as 0 like the native build's, so the page's `start` and `set_bars_hidden` run
+on the host. Not bridged yet: Storage (the page keeps `localStorage`; reach the host's store from a
 `#[host]` function).
 
 ## Install

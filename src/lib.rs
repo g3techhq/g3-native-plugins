@@ -469,6 +469,7 @@ mod tests {
             include_str!("clipboard.rs"),
             include_str!("external_url.rs"),
             include_str!("media.rs"),
+            include_str!("safe_area.rs"),
         ];
         let mut forwarded = 0;
         for source in plugins.map(production_source) {
