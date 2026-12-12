@@ -186,6 +186,7 @@ pub(super) fn choose(
 
 /// A hosted app's over-the-air page in a release: its web build alone, for one
 /// platform's host, under `pages` beside the app's `platforms`.
+#[cfg(any(feature = "hosted-host", test))]
 #[derive(Debug, Clone, Deserialize)]
 struct PageRelease {
     version: String,
@@ -200,6 +201,7 @@ struct PageRelease {
     signature: String,
 }
 
+#[cfg(any(feature = "hosted-host", test))]
 #[derive(Debug, Deserialize)]
 struct PagesOnly {
     #[serde(default)]
@@ -207,6 +209,7 @@ struct PagesOnly {
 }
 
 /// An over-the-air page on offer to this host.
+#[cfg(any(feature = "hosted-host", test))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct PageCandidate {
     pub version: String,
@@ -214,6 +217,7 @@ pub(super) struct PageCandidate {
     pub signature: String,
 }
 
+#[cfg(any(feature = "hosted-host", test))]
 /// The page in a check response this host should install, if any: one for
 /// `target` (`android`, `windows`...), built for this `abi`, whose `host_min`
 /// this host (`host_version`) meets, newer than the page in the bundle (the
