@@ -8,6 +8,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Every plugin handle has a public `new()` (and `Default`), so code outside a
+  component can hold one: a `#[host]` function in a hosted app, which has no
+  Dioxus runtime for `NativePlugins`' signals. Each still opens its platform
+  plugin on first use.
+
 - `app-info` in a hosted page: `installed_app_info()` answers with the
   host's installed version and build, from the snapshot the page loads with.
 

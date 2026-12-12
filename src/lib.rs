@@ -1496,8 +1496,7 @@ mod tests {
                 "ExternalUrlHandle",
             ),
         ] {
-            assert!(source.contains("pub(crate) fn new() -> Self"));
-            assert!(!source.contains("pub fn new() -> Self"));
+            assert!(source.contains("pub fn new() -> Self"));
             assert!(source.contains(&format!("plugin: Option<{handle_type}>")));
             assert!(source.contains("Self { plugin: None }"));
             assert!(source.contains("self.plugin = Some("));

@@ -90,7 +90,10 @@ pub struct Auth {
 
 #[cfg(target_arch = "wasm32")]
 impl Auth {
-    pub(crate) fn new() -> Self {
+    /// A handle that opens the platform plugin on first use. Public so code
+    /// outside a component (a `#[host]` function in a hosted app) can hold one;
+    /// in components, use [`crate::NativePlugins`].
+    pub fn new() -> Self {
         Self { started: None }
     }
 
@@ -196,7 +199,10 @@ impl Auth {
 
 #[cfg(any(target_os = "android", target_os = "ios"))]
 impl Auth {
-    pub(crate) fn new() -> Self {
+    /// A handle that opens the platform plugin on first use. Public so code
+    /// outside a component (a `#[host]` function in a hosted app) can hold one;
+    /// in components, use [`crate::NativePlugins`].
+    pub fn new() -> Self {
         Self { plugin: None }
     }
 
@@ -405,7 +411,10 @@ impl Auth {
 
 #[cfg(desktop)]
 impl Auth {
-    pub(crate) fn new() -> Self {
+    /// A handle that opens the platform plugin on first use. Public so code
+    /// outside a component (a `#[host]` function in a hosted app) can hold one;
+    /// in components, use [`crate::NativePlugins`].
+    pub fn new() -> Self {
         Self
     }
 
@@ -445,6 +454,12 @@ impl Auth {
     /// Returns false because desktop authentication never enters a waiting state.
     pub fn is_auth_awaiting(&mut self) -> bool {
         false
+    }
+}
+
+impl Default for Auth {
+    fn default() -> Self {
+        Self::new()
     }
 }
 

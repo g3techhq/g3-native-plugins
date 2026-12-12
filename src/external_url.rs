@@ -40,7 +40,10 @@ pub struct ExternalUrl;
 
 #[cfg(any(target_os = "android", target_os = "ios"))]
 impl ExternalUrl {
-    pub(crate) fn new() -> Self {
+    /// A handle that opens the platform plugin on first use. Public so code
+    /// outside a component (a `#[host]` function in a hosted app) can hold one;
+    /// in components, use [`crate::NativePlugins`].
+    pub fn new() -> Self {
         Self { plugin: None }
     }
 
@@ -78,7 +81,10 @@ impl ExternalUrl {
 
 #[cfg(desktop)]
 impl ExternalUrl {
-    pub(crate) fn new() -> Self {
+    /// A handle that opens the platform plugin on first use. Public so code
+    /// outside a component (a `#[host]` function in a hosted app) can hold one;
+    /// in components, use [`crate::NativePlugins`].
+    pub fn new() -> Self {
         Self
     }
 
@@ -95,7 +101,10 @@ impl ExternalUrl {
 
 #[cfg(target_arch = "wasm32")]
 impl ExternalUrl {
-    pub(crate) fn new() -> Self {
+    /// A handle that opens the platform plugin on first use. Public so code
+    /// outside a component (a `#[host]` function in a hosted app) can hold one;
+    /// in components, use [`crate::NativePlugins`].
+    pub fn new() -> Self {
         Self
     }
 
@@ -116,5 +125,11 @@ impl ExternalUrl {
             .location()
             .assign(url)
             .map_err(|_| "Unable to open external URL".to_string())
+    }
+}
+
+impl Default for ExternalUrl {
+    fn default() -> Self {
+        Self::new()
     }
 }

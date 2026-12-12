@@ -111,7 +111,10 @@ pub struct CameraMicrophone;
 
 #[cfg(any(target_os = "android", target_os = "ios"))]
 impl CameraMicrophone {
-    pub(crate) fn new() -> Self {
+    /// A handle that opens the platform plugin on first use. Public so code
+    /// outside a component (a `#[host]` function in a hosted app) can hold one;
+    /// in components, use [`crate::NativePlugins`].
+    pub fn new() -> Self {
         Self { plugin: None }
     }
 
@@ -220,7 +223,10 @@ impl CameraMicrophone {
 
 #[cfg(any(target_arch = "wasm32", desktop))]
 impl CameraMicrophone {
-    pub(crate) fn new() -> Self {
+    /// A handle that opens the platform plugin on first use. Public so code
+    /// outside a component (a `#[host]` function in a hosted app) can hold one;
+    /// in components, use [`crate::NativePlugins`].
+    pub fn new() -> Self {
         Self
     }
 
@@ -253,5 +259,11 @@ impl CameraMicrophone {
     /// No-op: no audio session to rearrange.
     pub fn set_capturing(&mut self, _capturing: bool) -> Result<(), String> {
         Ok(())
+    }
+}
+
+impl Default for CameraMicrophone {
+    fn default() -> Self {
+        Self::new()
     }
 }

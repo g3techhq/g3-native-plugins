@@ -48,7 +48,10 @@ pub struct Media;
 
 #[cfg(target_os = "android")]
 impl Media {
-    pub(crate) fn new() -> Self {
+    /// A handle that opens the platform plugin on first use. Public so code
+    /// outside a component (a `#[host]` function in a hosted app) can hold one;
+    /// in components, use [`crate::NativePlugins`].
+    pub fn new() -> Self {
         Self { plugin: None }
     }
 
@@ -120,7 +123,10 @@ impl Media {
 
 #[cfg(target_os = "ios")]
 impl Media {
-    pub(crate) fn new() -> Self {
+    /// A handle that opens the platform plugin on first use. Public so code
+    /// outside a component (a `#[host]` function in a hosted app) can hold one;
+    /// in components, use [`crate::NativePlugins`].
+    pub fn new() -> Self {
         Self { plugin: None }
     }
 
@@ -193,7 +199,10 @@ impl Media {
 
 #[cfg(any(target_arch = "wasm32", desktop))]
 impl Media {
-    pub(crate) fn new() -> Self {
+    /// A handle that opens the platform plugin on first use. Public so code
+    /// outside a component (a `#[host]` function in a hosted app) can hold one;
+    /// in components, use [`crate::NativePlugins`].
+    pub fn new() -> Self {
         Self
     }
 
@@ -242,5 +251,11 @@ impl Media {
         crate::forward_to_host!("media", "clear_playback", {});
         #[allow(unreachable_code, reason = "A hosted page has already returned.")]
         Ok(())
+    }
+}
+
+impl Default for Media {
+    fn default() -> Self {
+        Self::new()
     }
 }

@@ -56,7 +56,10 @@ pub struct Clipboard;
 
 #[cfg(any(target_os = "android", target_os = "ios"))]
 impl Clipboard {
-    pub(crate) fn new() -> Self {
+    /// A handle that opens the platform plugin on first use. Public so code
+    /// outside a component (a `#[host]` function in a hosted app) can hold one;
+    /// in components, use [`crate::NativePlugins`].
+    pub fn new() -> Self {
         Self { plugin: None }
     }
 
@@ -131,7 +134,10 @@ impl Clipboard {
 
 #[cfg(desktop)]
 impl Clipboard {
-    pub(crate) fn new() -> Self {
+    /// A handle that opens the platform plugin on first use. Public so code
+    /// outside a component (a `#[host]` function in a hosted app) can hold one;
+    /// in components, use [`crate::NativePlugins`].
+    pub fn new() -> Self {
         Self {
             system: None,
             #[cfg(windows)]
@@ -237,7 +243,10 @@ mod windows_share {
 
 #[cfg(target_arch = "wasm32")]
 impl Clipboard {
-    pub(crate) fn new() -> Self {
+    /// A handle that opens the platform plugin on first use. Public so code
+    /// outside a component (a `#[host]` function in a hosted app) can hold one;
+    /// in components, use [`crate::NativePlugins`].
+    pub fn new() -> Self {
         Self
     }
 
@@ -299,6 +308,12 @@ impl Clipboard {
 
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::JsCast;
+
+impl Default for Clipboard {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 #[cfg(test)]
 #[cfg(desktop)]
