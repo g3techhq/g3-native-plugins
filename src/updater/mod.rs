@@ -40,6 +40,19 @@ mod release;
 #[cfg(any(target_os = "ios", test))]
 mod ios_link;
 
+// A hosted app's host also takes new pages over the air.
+#[cfg(all(
+    feature = "hosted-host",
+    any(
+        target_os = "android",
+        target_os = "ios",
+        windows,
+        target_os = "macos",
+        target_os = "linux"
+    )
+))]
+mod page;
+
 #[cfg(target_os = "android")]
 #[path = "android.rs"]
 mod platform;
@@ -329,6 +342,16 @@ impl Updater {
                     Err(error) => shared.state = UpdaterState::Failed(error),
                 }
             });
+            // Then a hosted app's page, after the answer above is out: it
+            // installs for the next launch and asks nothing of the user.
+            #[cfg(feature = "hosted-host")]
+            match platform::Native::new().and_then(|native| page::refresh(&config, &native)) {
+                Ok(Some(version)) => {
+                    eprintln!("g3 updater: page {version} installed for the next launch")
+                }
+                Ok(None) => {}
+                Err(error) => eprintln!("g3 updater: page update failed: {error}"),
+            }
         })
     }
 

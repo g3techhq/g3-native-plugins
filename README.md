@@ -1116,6 +1116,31 @@ work.
   `~/Library/Caches`, `$XDG_CACHE_HOME`; the app's cache on mobile), never a
   shared temporary folder, and are removed at the next `configure`.
 
+
+### Over-the-air pages (hosted apps)
+
+With `hosted-host`, a hosted app's host also updates its page: the web build
+it serves in the WebView, without a new app. After every check it reads
+`pages` in the release, one entry per platform (`android`, `ios`, `windows`,
+`darwin`, `linux`):
+
+```json
+"pages": {
+  "android": {
+    "version": "0.1.16", "abi": 1, "host_min": "0.1.15",
+    "url": "https://.../app-0.1.16-page-android.zip",
+    "signature": "untrusted comment: ..."
+  }
+}
+```
+
+It installs a page whose `abi` is `dioxus::hosted::pages::ABI`, whose
+`host_min` the app's version meets, and which is newer than both the app and
+the page it already has. The page is a zip of the web build, signed with the
+release key and checked before it is unpacked. `dioxus::hosted::pages` serves
+it from the next launch, and drops it if the page never reports its first
+render. g3techhq/releases' `publish-local.mjs --page` writes these entries.
+
 ## License
 
 Licensed under either of [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE) at your option.

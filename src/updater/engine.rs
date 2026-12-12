@@ -34,6 +34,19 @@ pub(super) fn check(
     transport: &dyn Transport,
     scratch: &Path,
 ) -> Result<Option<Candidate>, String> {
+    match release_body(config, key, transport, scratch)? {
+        Some(body) => release::choose(&body, &config.current_version, key),
+        None => Ok(None),
+    }
+}
+
+/// The first endpoint's answer to a check, or `None` for a 204.
+pub(super) fn release_body(
+    config: &UpdaterConfig,
+    key: &PlatformKey<'_>,
+    transport: &dyn Transport,
+    scratch: &Path,
+) -> Result<Option<Vec<u8>>, String> {
     if config.endpoints.is_empty() {
         return Err("The updater has no endpoints configured".to_string());
     }
@@ -67,7 +80,7 @@ pub(super) fn check(
         let body = fs::read(&response)
             .map_err(|error| format!("Failed to read the update response: {error}"))?;
         let _ = fs::remove_file(&response);
-        return release::choose(&body, &config.current_version, key);
+        return Ok(Some(body));
     }
     Err(format!(
         "No update endpoint answered. Last error: {last_error}"

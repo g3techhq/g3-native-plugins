@@ -184,6 +184,70 @@ pub(super) fn choose(
     }))
 }
 
+/// A hosted app's over-the-air page in a release: its web build alone, for one
+/// platform's host, under `pages` beside the app's `platforms`.
+#[derive(Debug, Clone, Deserialize)]
+struct PageRelease {
+    version: String,
+    /// The protocol between page and host it was built for
+    /// (`dioxus::hosted::pages::ABI`).
+    abi: u32,
+    /// The oldest app version whose host runs this page. Without one the
+    /// page is for no host but its own build's, which already bundles it.
+    #[serde(default)]
+    host_min: Option<String>,
+    url: String,
+    signature: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct PagesOnly {
+    #[serde(default)]
+    pages: BTreeMap<String, PageRelease>,
+}
+
+/// An over-the-air page on offer to this host.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct PageCandidate {
+    pub version: String,
+    pub url: String,
+    pub signature: String,
+}
+
+/// The page in a check response this host should install, if any: one for
+/// `target` (`android`, `windows`...), built for this `abi`, whose `host_min`
+/// this host (`host_version`) meets, newer than the page in the bundle (the
+/// host's own version) and than `installed`, and not `rejected` before.
+pub(super) fn choose_page(
+    body: &[u8],
+    target: &str,
+    host_version: &str,
+    abi: u32,
+    installed: Option<&str>,
+    rejected: &[String],
+) -> Result<Option<PageCandidate>, String> {
+    let release: PagesOnly = serde_json::from_slice(body)
+        .map_err(|error| format!("The update response is not a release: {error}"))?;
+    let Some(page) = release.pages.get(target) else {
+        return Ok(None);
+    };
+    let version = page.version.trim_start_matches('v');
+    let fits = page.abi == abi
+        && page
+            .host_min
+            .as_deref()
+            .is_some_and(|min| !is_newer(min, host_version))
+        && is_newer(version, host_version)
+        && installed.is_none_or(|installed| is_newer(version, installed))
+        && !rejected.iter().any(|rejected| rejected == version)
+        && !page.signature.trim().is_empty();
+    Ok(fits.then(|| PageCandidate {
+        version: version.to_string(),
+        url: page.url.clone(),
+        signature: page.signature.clone(),
+    }))
+}
+
 /// `true` when `candidate` is a strictly newer semantic version. A version
 /// that does not parse is never newer, so garbage cannot win. A leading `v`
 /// is allowed, since release tags often carry one.
@@ -442,6 +506,63 @@ pub(super) mod tests {
         assert!(is_store_link("market://details?id=x"));
         assert!(is_store_link("https://apps.apple.com/app/id1"));
         assert!(!is_store_link("https://x.test/Tawny.apk"));
+    }
+
+    #[test]
+    fn a_page_goes_only_to_the_hosts_it_was_made_for() {
+        let body = |page: serde_json::Value| {
+            serde_json::to_vec(&serde_json::json!({
+                "version": "0.1.15",
+                "platforms": {},
+                "pages": { "android": page },
+            }))
+            .unwrap()
+        };
+        let page = |version: &str, abi: u32, host_min: Option<&str>| {
+            body(serde_json::json!({
+                "version": version, "abi": abi, "host_min": host_min,
+                "url": "https://example.com/page.zip", "signature": SIGNATURE,
+            }))
+        };
+        let choose = |body: &[u8], host: &str, installed: Option<&str>, rejected: &[String]| {
+            super::choose_page(body, "android", host, 1, installed, rejected)
+                .unwrap()
+                .map(|page| page.version)
+        };
+        let good = page("0.1.16", 1, Some("0.1.15"));
+        assert_eq!(
+            choose(&good, "0.1.15", None, &[]).as_deref(),
+            Some("0.1.16")
+        );
+        // Hosts older than host_min, newer than the page, or at it already.
+        assert_eq!(choose(&good, "0.1.14", None, &[]), None);
+        assert_eq!(choose(&good, "0.1.16", None, &[]), None);
+        assert_eq!(choose(&good, "0.1.15", Some("0.1.16"), &[]), None);
+        assert_eq!(
+            choose(&good, "0.1.15", Some("0.1.15"), &[]).as_deref(),
+            Some("0.1.16")
+        );
+        assert_eq!(choose(&good, "0.1.15", None, &["0.1.16".into()]), None);
+        // Another protocol, no host_min, another platform.
+        assert_eq!(
+            choose(&page("0.1.16", 2, Some("0.1.15")), "0.1.15", None, &[]),
+            None
+        );
+        assert_eq!(choose(&page("0.1.16", 1, None), "0.1.15", None, &[]), None);
+        assert_eq!(
+            super::choose_page(&good, "windows", "0.1.15", 1, None, &[]).unwrap(),
+            None
+        );
+        // A release with no pages at all.
+        assert_eq!(
+            choose(
+                br#"{"version":"0.1.15","platforms":{}}"#,
+                "0.1.15",
+                None,
+                &[]
+            ),
+            None
+        );
     }
 
     #[test]
