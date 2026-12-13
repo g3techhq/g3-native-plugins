@@ -8,9 +8,25 @@
 //! from the next launch and drops it again if it never comes up. Nothing asks
 //! the user: the page is the app's content, as a deploy is on the web.
 
+use std::sync::Mutex;
+
 use super::release::{self, Candidate};
 use super::{Update, UpdaterConfig, engine, platform};
 use dioxus::hosted::pages;
+
+/// [`refresh`], one at a time, with the outcome logged: a launch-time check
+/// and one after an update check can overlap, and two installs must not.
+pub(super) fn refresh_and_report(config: &UpdaterConfig) {
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _guard = ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    match platform::Native::new().and_then(|native| refresh(config, &native)) {
+        Ok(Some(version)) => eprintln!("g3 updater: page {version} installed for the next launch"),
+        Ok(None) => {}
+        Err(error) => eprintln!("g3 updater: page update failed: {error}"),
+    }
+}
 
 /// Install the page the release offers this host, if any. Returns the version
 /// installed for the next launch.
@@ -27,9 +43,13 @@ pub(super) fn refresh(
         return Ok(None);
     };
     let installed = pages::installed();
+    let page_key = match &config.page_variant {
+        Some(variant) => format!("{}-{variant}", key.target),
+        None => key.target.to_string(),
+    };
     let Some(page) = release::choose_page(
         &body,
-        key.target,
+        &page_key,
         &config.current_version,
         pages::ABI,
         installed.as_deref(),

@@ -8,6 +8,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `updater`: `Updater::start_page_check()` looks for a hosted app's page at
+  launch without any update UI. `UpdaterConfig::pages_only()` gives a store
+  build page updates without ever offering the app itself, and
+  `page_variant()` picks the page built for its distribution
+  (`pages["android-google_play"]`).
+
 - `updater` with `hosted-host`: over-the-air pages. After each check, a
   hosted app's host looks for a page for its platform under `pages` in the
   release (`{version, abi, host_min, url, signature}`). It installs one that

@@ -1141,6 +1141,14 @@ release key and checked before it is unpacked. `dioxus::hosted::pages` serves
 it from the next launch, and drops it if the page never reports its first
 render. g3techhq/releases' `publish-local.mjs --page` writes these entries.
 
+Call `Updater::start_page_check()` once at launch, after `configure`, so pages
+arrive whether or not any update UI runs. A store build, whose store installs
+the app, configures with `.pages_only()`: no app update is ever offered, and
+`current_version()` is `None`, so no update UI shows. It also names its
+distribution with `.page_variant("google_play")` (or `"app_store"`), because a
+page is built for one distribution. It then takes `pages["android-google_play"]`
+and never a direct build's `pages["android"]`.
+
 ## License
 
 Licensed under either of [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE) at your option.

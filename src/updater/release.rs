@@ -218,13 +218,13 @@ pub(super) struct PageCandidate {
 }
 
 #[cfg(any(feature = "hosted-host", test))]
-/// The page in a check response this host should install, if any: one for
-/// `target` (`android`, `windows`...), built for this `abi`, whose `host_min`
+/// The page in a check response this host should install, if any: one under
+/// `key` (`android`, `windows`, or a store build's `android-google_play`), built for this `abi`, whose `host_min`
 /// this host (`host_version`) meets, newer than the page in the bundle (the
 /// host's own version) and than `installed`, and not `rejected` before.
 pub(super) fn choose_page(
     body: &[u8],
-    target: &str,
+    key: &str,
     host_version: &str,
     abi: u32,
     installed: Option<&str>,
@@ -232,7 +232,7 @@ pub(super) fn choose_page(
 ) -> Result<Option<PageCandidate>, String> {
     let release: PagesOnly = serde_json::from_slice(body)
         .map_err(|error| format!("The update response is not a release: {error}"))?;
-    let Some(page) = release.pages.get(target) else {
+    let Some(page) = release.pages.get(key) else {
         return Ok(None);
     };
     let version = page.version.trim_start_matches('v');
@@ -555,6 +555,27 @@ pub(super) mod tests {
         assert_eq!(choose(&page("0.1.16", 1, None), "0.1.15", None, &[]), None);
         assert_eq!(
             super::choose_page(&good, "windows", "0.1.15", 1, None, &[]).unwrap(),
+            None
+        );
+        // A store build's variant is its own entry: never the direct build's page.
+        let store = serde_json::to_vec(&serde_json::json!({
+            "version": "0.1.15", "platforms": {},
+            "pages": { "android-google_play": {
+                "version": "0.1.16", "abi": 1, "host_min": "0.1.15",
+                "url": "https://example.com/p.zip", "signature": SIGNATURE,
+            } },
+        }))
+        .unwrap();
+        assert_eq!(choose(&store, "0.1.15", None, &[]), None);
+        assert_eq!(
+            super::choose_page(&store, "android-google_play", "0.1.15", 1, None, &[])
+                .unwrap()
+                .map(|page| page.version)
+                .as_deref(),
+            Some("0.1.16")
+        );
+        assert_eq!(
+            super::choose_page(&good, "android-google_play", "0.1.15", 1, None, &[]).unwrap(),
             None
         );
         // A release with no pages at all.
