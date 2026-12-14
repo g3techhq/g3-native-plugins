@@ -1,6 +1,10 @@
 name: Rust readability
 
-on: [push, pull_request]
+# Manual only, like CI (2026-12-14): no Actions minutes to spare. This runs
+# the style checker's own tests; run them locally with
+# `node --test scripts/rust-style.test.mjs`. The check itself still runs in
+# the pre-commit hook (lefthook's rust-style).
+on: [workflow_dispatch]
 
 permissions:
   contents: read
