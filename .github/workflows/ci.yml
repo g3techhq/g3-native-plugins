@@ -1,12 +1,13 @@
 name: CI
 
-# Manual only (2026-12-14): the account has no Actions minutes to spare, so
-# nothing runs on push or pull request. Run it from the Actions tab, or with
-# `gh workflow run CI`, before a release. To turn it back on, restore:
-#   push: { branches: [main] }
-#   pull_request: { branches: [main] }
 on:
   workflow_call:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
   workflow_dispatch:
 
 concurrency:
