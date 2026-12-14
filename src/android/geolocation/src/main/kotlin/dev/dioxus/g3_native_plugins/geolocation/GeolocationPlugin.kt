@@ -45,6 +45,7 @@ class GeolocationPlugin(private val activity: Activity) {
     private val lock = Object()
     private var locating = false
     private var result: String? = null
+    private var requestGeneration = 0L
     private var listener: LocationListener? = null
     private var timeout: Runnable? = null
     private val handler = Handler(Looper.getMainLooper())
@@ -98,43 +99,52 @@ class GeolocationPlugin(private val activity: Activity) {
         val timeoutMs = options.optLong("timeout", 10_000L).coerceAtLeast(1L)
         val maximumAgeMs = options.optLong("maximumAge", 0L)
 
+        // Before the post, so a poll that runs straight after this call sees
+        // the new request rather than the last one's answer and idle state.
+        val generation = synchronized(lock) {
+            requestGeneration += 1
+            result = null
+            locating = true
+            requestGeneration
+        }
+
         activity.runOnUiThread {
             // Registration, cancellation and delivery all belong on a thread
             // with a Looper; Rust effects run on a native worker thread.
             cancelInFlight()
-            synchronized(lock) {
-                result = null
-                locating = true
-            }
+            // A newer request was posted behind this one and will run next.
+            if (synchronized(lock) { generation != requestGeneration }) return@runOnUiThread
 
             if (!hasAnyLocationPermission()) {
-                finish(errorJson("Location permission has not been granted."))
+                finish(generation, errorJson("Location permission has not been granted."))
                 return@runOnUiThread
             }
             val manager = manager
             if (manager == null) {
-                finish(errorJson("Location services are unavailable."))
+                finish(generation, errorJson("Location services are unavailable."))
                 return@runOnUiThread
             }
 
             cachedLocation(manager, maximumAgeMs)?.let {
-                finish(positionJson(it))
+                finish(generation, positionJson(it))
                 return@runOnUiThread
             }
 
             val providers = providers(manager, highAccuracy)
             if (providers.isEmpty()) {
-                finish(errorJson("No location provider is enabled."))
+                finish(generation, errorJson("No location provider is enabled."))
                 return@runOnUiThread
             }
 
             val created = LocationListener { location ->
                 // First fix wins, whichever provider produced it. finish()
                 // removes this listener from all of them.
-                finish(positionJson(location))
+                finish(generation, positionJson(location))
             }
             listener = created
-            val expire = Runnable { finish(errorJson("Timed out waiting for a location.")) }
+            val expire = Runnable {
+                finish(generation, errorJson("Timed out waiting for a location."))
+            }
             timeout = expire
             handler.postDelayed(expire, timeoutMs)
 
@@ -158,7 +168,7 @@ class GeolocationPlugin(private val activity: Activity) {
                 }
             }
             if (listening == 0) {
-                finish(errorJson(lastFailure ?: "Could not start location updates."))
+                finish(generation, errorJson(lastFailure ?: "Could not start location updates."))
             }
         }
     }
@@ -174,13 +184,18 @@ class GeolocationPlugin(private val activity: Activity) {
 
     // ---- Internals, all on the main thread ----
 
-    /** Settle the request, whichever way it went, and stop listening. */
-    private fun finish(json: String) {
-        cancelInFlight()
+    /**
+     * Settle the request, whichever way it went, and stop listening. A fix
+     * for a request that has since been replaced is dropped: the state
+     * already belongs to the newer one, which a poll is waiting on.
+     */
+    private fun finish(generation: Long, json: String) {
         synchronized(lock) {
+            if (generation != requestGeneration) return
             result = json
             locating = false
         }
+        cancelInFlight()
     }
 
     private fun cancelInFlight() {

@@ -52,6 +52,25 @@ pub(super) struct Candidate {
 /// downloaded.
 pub(super) const STORE: &str = "store";
 
+/// The URL to download for `candidate`, or `None` for a store page to open.
+///
+/// An entry the release marks as a store page must be one: the feed is not
+/// signed, so trusting the mark alone would let whoever can change the feed
+/// open any link on the user's machine.
+#[cfg(not(target_os = "ios"))]
+pub(super) fn store_or_download(candidate: &Candidate) -> Result<Option<String>, String> {
+    if is_store_link(&candidate.url) {
+        return Ok(None);
+    }
+    if candidate.installer.as_deref() == Some(STORE) {
+        return Err(format!(
+            "The release names {} as a store page, but it is not one",
+            candidate.url
+        ));
+    }
+    Ok(Some(candidate.url.clone()))
+}
+
 /// Whether a URL is a store page this platform opens rather than downloads:
 /// the App Store and TestFlight, Google Play, the Microsoft Store, Flathub
 /// and Snapcraft.
@@ -442,6 +461,31 @@ pub(super) mod tests {
         assert!(is_store_link("market://details?id=x"));
         assert!(is_store_link("https://apps.apple.com/app/id1"));
         assert!(!is_store_link("https://x.test/Tawny.apk"));
+    }
+
+    #[test]
+    fn an_entry_marked_as_a_store_page_must_be_one() {
+        let candidate = |url: &str, installer: Option<&str>| Candidate {
+            update: Update {
+                version: "1.1.0".into(),
+                current_version: "1.0.0".into(),
+                notes: None,
+                pub_date: None,
+                store: false,
+            },
+            url: url.into(),
+            signature: None,
+            installer: installer.map(str::to_string),
+        };
+        let play = "https://play.google.com/store/apps/details?id=x";
+        assert_eq!(store_or_download(&candidate(play, Some(STORE))), Ok(None));
+        assert_eq!(store_or_download(&candidate(play, None)), Ok(None));
+        assert_eq!(
+            store_or_download(&candidate("https://x.test/a.msi", Some("msi"))),
+            Ok(Some("https://x.test/a.msi".into()))
+        );
+        assert!(store_or_download(&candidate("file:///C:/evil.exe", Some(STORE))).is_err());
+        assert!(store_or_download(&candidate("https://evil.test/", Some(STORE))).is_err());
     }
 
     #[test]

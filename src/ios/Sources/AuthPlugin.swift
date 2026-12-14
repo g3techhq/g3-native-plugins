@@ -16,6 +16,11 @@ public class AuthPlugin: NSObject {
     private let lock = NSLock()
     private var pendingResult: String?
     private var isAwaiting = false
+    /// Why the last sign-in failed, apart from the user backing out. A missing
+    /// result alone reads as a cancel, so without this a missing entitlement
+    /// or a refused token exchange would look like the user changing their
+    /// mind.
+    private var pendingError: String?
 
     @objc
     public func startAppleAuthFromRust(_ requestJson: String) -> String? {
@@ -23,7 +28,7 @@ public class AuthPlugin: NSObject {
               let request = try? JSONDecoder().decode(AppleAuthRequest.self, from: data),
               !request.state.isEmpty,
               !request.nonce.isEmpty else {
-            setPendingResult(nil)
+            setPendingResult(nil, error: "The Apple sign-in request could not be decoded.")
             return nil
         }
 
@@ -33,6 +38,7 @@ public class AuthPlugin: NSObject {
         // Android plugin sets its flag the same way.
         lock.lock()
         pendingResult = nil
+        pendingError = nil
         isAwaiting = true
         lock.unlock()
         DispatchQueue.main.async { [weak self] in
@@ -60,13 +66,14 @@ public class AuthPlugin: NSObject {
         guard let data = requestJson.data(using: .utf8),
               let request = try? JSONDecoder().decode(GoogleAuthRequest.self, from: data),
               let flow = GoogleAuthFlow(clientId: request.client_id, nonce: request.nonce) else {
-            setPendingResult(nil)
+            setPendingResult(nil, error: "The Google sign-in request or its client id is not valid.")
             return nil
         }
 
         // Awaiting from this call on, as for Apple.
         lock.lock()
         pendingResult = nil
+        pendingError = nil
         isAwaiting = true
         lock.unlock()
         DispatchQueue.main.async { [weak self] in
@@ -84,6 +91,17 @@ public class AuthPlugin: NSObject {
         return result
     }
 
+    /// Why the last sign-in failed, or nil when it succeeded, was cancelled,
+    /// or has already been reported. Rust reads this before the result.
+    @objc
+    public func getPendingError() -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        let error = pendingError
+        pendingError = nil
+        return error
+    }
+
     @objc
     public func getAuthState() -> String? {
         lock.lock()
@@ -91,9 +109,10 @@ public class AuthPlugin: NSObject {
         return isAwaiting ? "awaiting" : "idle"
     }
 
-    func setPendingResult(_ result: String?) {
+    func setPendingResult(_ result: String?, error: String? = nil) {
         lock.lock()
         pendingResult = result
+        pendingError = error
         isAwaiting = false
         lock.unlock()
         DispatchQueue.main.async {
@@ -108,15 +127,24 @@ public class AuthPlugin: NSObject {
         let session = ASWebAuthenticationSession(
             url: flow.authorizationUrl,
             callbackURLScheme: flow.callbackScheme
-        ) { [weak self] callbackUrl, _ in
+        ) { [weak self] callbackUrl, error in
             guard let self else { return }
-            // Cancelled, or the browser failed: no token, as for Apple.
-            guard let callbackUrl, let code = flow.code(from: callbackUrl) else {
-                self.setPendingResult(nil)
+            if let error {
+                // Closing the sheet is the user's answer, not a failure.
+                let cancelled = (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin
+                self.setPendingResult(nil, error: cancelled ? nil : AuthPlugin.describe(error, "Google sign-in failed"))
                 return
             }
-            flow.exchange(code: code) { idToken in
-                self.setPendingResult(idToken)
+            guard let callbackUrl else {
+                self.setPendingResult(nil, error: "Google sign-in returned no redirect.")
+                return
+            }
+            guard let code = flow.code(from: callbackUrl) else {
+                self.setPendingResult(nil, error: flow.redirectError(callbackUrl))
+                return
+            }
+            flow.exchange(code: code) { idToken, failure in
+                self.setPendingResult(idToken, error: failure)
             }
         }
         let anchor = WebAuthenticationAnchor()
@@ -127,7 +155,7 @@ public class AuthPlugin: NSObject {
         webSession = session
         webAnchor = anchor
         if !session.start() {
-            setPendingResult(nil)
+            setPendingResult(nil, error: "The Google sign-in browser could not be opened.")
         }
     }
 
@@ -145,6 +173,13 @@ public class AuthPlugin: NSObject {
         controller.delegate = coordinator
         controller.presentationContextProvider = coordinator
         controller.performRequests()
+    }
+
+    /// A short message for a failure, with the error's domain and code: the
+    /// part that says which failure it was when the description is generic.
+    static func describe(_ error: Error, _ what: String) -> String {
+        let nsError = error as NSError
+        return "\(what): \(nsError.localizedDescription) (\(nsError.domain) \(nsError.code))"
     }
 
     private static func sha256(_ value: String) -> String {
@@ -220,9 +255,19 @@ private struct GoogleAuthFlow {
         return code
     }
 
+    /// Why a redirect carried no usable code: Google's own `error` when it
+    /// sent one, otherwise a `state` that is not this attempt's.
+    func redirectError(_ callbackUrl: URL) -> String {
+        let items = URLComponents(url: callbackUrl, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        if let error = items.first(where: { $0.name == "error" })?.value {
+            return "Google sign-in was refused: \(error)."
+        }
+        return "Google sign-in returned a redirect for another attempt, or no code."
+    }
+
     /// Exchanges `code` for the ID token, with the PKCE verifier in place of a
-    /// client secret. Calls back with nil on any failure.
-    func exchange(code: String, completion: @escaping (String?) -> Void) {
+    /// client secret. Calls back with the token, or with nil and why.
+    func exchange(code: String, completion: @escaping (String?, String?) -> Void) {
         var request = URLRequest(url: Self.tokenEndpoint)
         request.httpMethod = "POST"
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
@@ -234,16 +279,25 @@ private struct GoogleAuthFlow {
             ("code_verifier", verifier),
         ]
         request.httpBody = Self.formBody(fields).data(using: .utf8)
-        URLSession.shared.dataTask(with: request) { data, response, _ in
-            guard let data,
-                  (response as? HTTPURLResponse)?.statusCode == 200,
-                  let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let idToken = object["id_token"] as? String,
-                  !idToken.isEmpty else {
-                completion(nil)
+        URLSession.shared.dataTask(with: request) { data, response, error in
+            if let error {
+                completion(nil, AuthPlugin.describe(error, "Google token exchange failed"))
                 return
             }
-            completion(idToken)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let object = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+            guard status == 200 else {
+                // Google names the problem (`invalid_grant`, `invalid_client`)
+                // in the body's `error`.
+                let reason = (object?["error"] as? String).map { ", \($0)" } ?? ""
+                completion(nil, "Google token exchange failed: HTTP \(status)\(reason).")
+                return
+            }
+            guard let idToken = object?["id_token"] as? String, !idToken.isEmpty else {
+                completion(nil, "Google token exchange returned no ID token.")
+                return
+            }
+            completion(idToken, nil)
         }.resume()
     }
 
@@ -339,7 +393,7 @@ private final class AppleSignInCoordinator: NSObject, ASAuthorizationControllerD
               let authorizationCode = String(data: codeData, encoding: .utf8),
               let state = credential.state,
               !state.isEmpty else {
-            plugin.setPendingResult(nil)
+            plugin.setPendingResult(nil, error: "Sign in with Apple returned an incomplete credential.")
             return
         }
 
@@ -363,7 +417,7 @@ private final class AppleSignInCoordinator: NSObject, ASAuthorizationControllerD
 
         guard let data = try? JSONSerialization.data(withJSONObject: payload),
               let json = String(data: data, encoding: .utf8) else {
-            plugin.setPendingResult(nil)
+            plugin.setPendingResult(nil, error: "Sign in with Apple's result could not be encoded.")
             return
         }
         plugin.setPendingResult(json)
@@ -373,6 +427,14 @@ private final class AppleSignInCoordinator: NSObject, ASAuthorizationControllerD
         controller: ASAuthorizationController,
         didCompleteWithError error: Error
     ) {
-        plugin.setPendingResult(nil)
+        // Backing out is the user's answer, not a failure. Anything else is,
+        // most often a missing `com.apple.developer.applesignin` entitlement,
+        // which iOS reports as an unknown error (code 1000) the moment the
+        // request is made.
+        if (error as? ASAuthorizationError)?.code == .canceled {
+            plugin.setPendingResult(nil)
+        } else {
+            plugin.setPendingResult(nil, error: AuthPlugin.describe(error, "Sign in with Apple failed"))
+        }
     }
 }

@@ -665,9 +665,10 @@ impl Notifications {
     /// in the foreground, so start it from something the user did in the app.
     /// Swiping the app out of recents stops it.
     ///
-    /// The service is declared with the `connectedDevice` type, for an app
-    /// working with another device over the network, Bluetooth or USB. An app
-    /// whose work is another kind overrides it in its own manifest.
+    /// The service is declared with the `specialUse` type, which Google Play
+    /// asks the app to justify in its listing. An app whose work fits a
+    /// specific type (`connectedDevice`, `mediaPlayback`, ...) overrides it in
+    /// its own manifest (see the README).
     ///
     /// iOS has no foreground services: inert there.
     #[cfg(feature = "foreground-service")]

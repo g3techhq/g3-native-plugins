@@ -24,12 +24,31 @@ public class GeolocationPlugin: NSObject, CLLocationManagerDelegate {
     private var locating = false
     private var result: String?
 
+    /// Counts requests as Rust starts them, under the lock. The main thread
+    /// records which one it is serving in `servingRequest`, so a request
+    /// superseded before the main queue reached its successor cannot settle
+    /// that successor with its own answer.
+    private var startedRequests = 0
+    private var servingRequest = 0
+
     /// Read from any thread, written only on the main one. `CLLocationManager`
     /// is main-thread state, and a synchronous hop from the Rust thread to read
     /// it could deadlock against a main thread waiting on that same call, so
     /// the status is mirrored here instead. The first poll after launch can see
     /// the pre-launch default; the second sees the truth.
-    private var cachedStatus: CLAuthorizationStatus = .notDetermined
+    private var cachedStatus: CLAuthorizationStatus {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return statusMirror
+        }
+        set {
+            lock.lock()
+            statusMirror = newValue
+            lock.unlock()
+        }
+    }
+    private var statusMirror: CLAuthorizationStatus = .notDetermined
 
     private var manager: CLLocationManager?
     private var timeoutWork: DispatchWorkItem?
@@ -87,12 +106,19 @@ public class GeolocationPlugin: NSObject, CLLocationManagerDelegate {
             maximumAgeMs = options["maximumAge"] as? Double ?? 0
         }
 
+        // Locating from this call on, not from when the main queue gets to it:
+        // Rust polls right after this returns, and an idle answer then would
+        // hand it the previous request's result, or none at all.
+        lock.lock()
+        startedRequests += 1
+        let request = startedRequests
+        result = nil
+        locating = true
+        lock.unlock()
+
         DispatchQueue.main.async {
             self.cancelInFlight()
-            self.lock.lock()
-            self.result = nil
-            self.locating = true
-            self.lock.unlock()
+            self.servingRequest = request
 
             guard let manager = self.ensureManager() else {
                 self.finish(Self.errorJson("Location services are unavailable."))
@@ -197,11 +223,19 @@ public class GeolocationPlugin: NSObject, CLLocationManagerDelegate {
 
     /// Settle the request, whichever way it went, and stop listening.
     private func finish(_ json: String) {
-        cancelInFlight()
         lock.lock()
-        result = json
-        locating = false
+        // A newer request is still waiting for the main queue: this answer is
+        // for one Rust has stopped asking about, and its state is the newer
+        // request's.
+        let superseded = servingRequest != startedRequests
+        if !superseded {
+            result = json
+            locating = false
+        }
         lock.unlock()
+        if !superseded {
+            cancelInFlight()
+        }
     }
 
     private func cancelInFlight() {

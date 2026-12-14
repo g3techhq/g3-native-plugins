@@ -277,6 +277,14 @@ impl Updater {
                 )
             },
         )?;
+        // The feed is unsigned: only TLS keeps it from being rewritten.
+        if let Some(endpoint) = config
+            .endpoints
+            .iter()
+            .find(|endpoint| !endpoint.to_ascii_lowercase().starts_with("https://"))
+        {
+            return Err(format!("The update endpoint {endpoint} is not HTTPS"));
+        }
         platform::Native::clean_up();
         shared::with(|shared| shared.config = Some(config));
         Ok(())

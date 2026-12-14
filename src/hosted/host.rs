@@ -309,7 +309,7 @@ struct Watcher {
     changed: watch::Sender<u64>,
     links: Mutex<VecDeque<String>>,
     /// Sign-in results, each for one page to take once.
-    auth: Mutex<VecDeque<String>>,
+    auth: Mutex<VecDeque<Value>>,
 }
 
 /// Starts watching the native side for what the page should hear about.
@@ -337,9 +337,13 @@ fn watcher() -> &'static Watcher {
                     .unwrap_or_default();
                     #[allow(unused_mut, reason = "Empty without the auth plugin.")]
                     let mut results = Vec::new();
+                    // A failure goes to the page too, so it can tell one from
+                    // a cancel: `{"error": …}` beside the credentials' strings.
                     #[cfg(feature = "auth")]
-                    if let Some(Ok(Some(result))) = run(|plugins| plugins.auth.poll_auth_result()) {
-                        results.push(result);
+                    match run(|plugins| plugins.auth.poll_auth_result()) {
+                        Some(Ok(Some(result))) => results.push(Value::String(result)),
+                        Some(Err(error)) => results.push(json!({ "error": error })),
+                        _ => {}
                     }
                     (values(), links, results)
                 })
@@ -389,7 +393,7 @@ async fn events() -> Sse<impl futures_util::Stream<Item = Result<Event, Infallib
                 .unwrap_or_else(PoisonError::into_inner)
                 .drain(..)
                 .collect();
-            let auth: Vec<String> = watcher
+            let auth: Vec<Value> = watcher
                 .auth
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)

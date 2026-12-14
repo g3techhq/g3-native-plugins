@@ -568,15 +568,25 @@ mod tests {
         // Shared text too, for apps that declare a SEND filter.
         assert!(kotlin.contains("Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)"));
         assert!(kotlin.contains("enqueue(activity.intent)"));
-        assert!(kotlin.contains("launchIntentConsumed = true"));
+        // Read once per Intent, not once per process: a later Activity's link
+        // still counts, and Recents' replay of an old Intent does not.
+        assert!(!kotlin.contains("launchIntentConsumed"));
+        assert!(kotlin.contains("intent.putExtra(EXTRA_CONSUMED, true)"));
+        assert!(kotlin.contains("FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY"));
         assert!(kotlin.contains("addOnNewIntentListener"));
         // Static, so a link is not stranded on a discarded plugin instance.
         assert!(kotlin.contains("companion object"));
-        // iOS: cold start from the launch options, warm links from delegate
-        // methods added to the host's delegate class at runtime.
+        // iOS: cold start from the launch options, warm links from the
+        // host's delegate methods, wrapped at runtime. tao's app delegate
+        // already has them, so adding them alone did nothing; the original
+        // is kept and called after the link is queued.
         assert!(swift.contains("didFinishLaunchingNotification"));
         assert!(swift.contains("LaunchOptionsKey.userActivityDictionary"));
-        assert!(swift.contains("class_addMethod"));
+        assert!(swift.contains("class_replaceMethod"));
+        assert!(swift.contains("originalFn?("));
+        // Under the UIScene life cycle dx sets up, links go to the scene.
+        assert!(swift.contains("scene:openURLContexts:"));
+        assert!(swift.contains("scene:willConnectToSession:options:"));
         assert!(swift.contains("application(_:continue:restorationHandler:)"));
         assert!(swift.contains("application(_:open:options:)"));
         // A cold-start link is reported through both paths; only one survives.
@@ -1159,7 +1169,7 @@ mod tests {
         // it resumes; resuming without one ends the attempt with no result.
         assert!(kotlin_auth.contains("owner.addOnNewIntentListener(this)"));
         assert!(kotlin_auth.contains("override fun onResume(owner: LifecycleOwner)"));
-        assert!(kotlin_auth.contains("pendingResult = returned"));
+        assert!(kotlin_auth.contains("settle(generation, returned, error)"));
         // Only the return link with a query, so the app's own `/open` link
         // does not end the attempt.
         assert!(kotlin_auth.contains("!link.query.isNullOrEmpty()"));
@@ -1376,7 +1386,8 @@ mod tests {
         assert!(receivers.contains("class BootReceiver"));
         // Taps come back through both launch paths, like deep links.
         assert!(plugin.contains("addOnNewIntentListener"));
-        assert!(plugin.contains("launchIntentConsumed = true"));
+        assert!(!plugin.contains("launchIntentConsumed"));
+        assert!(plugin.contains("FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY"));
         // PendingIntents differing only in extras collapse into one.
         assert!(poster.contains("requestCode(notification.getInt(\"id\"), action)"));
         // optString turns JSON null into the text "null".
@@ -1431,9 +1442,12 @@ mod tests {
         assert!(foreground_manifest.contains(
             "android:name=\"dev.dioxus.g3_native_plugins.notifications.OngoingService\""
         ));
-        assert!(foreground_manifest.contains("android:foregroundServiceType=\"connectedDevice\""));
-        assert!(foreground_manifest.contains("FOREGROUND_SERVICE_CONNECTED_DEVICE"));
-        assert!(foreground_manifest.contains("CHANGE_NETWORK_STATE"));
+        // `specialUse` by default: the only type that fits a general
+        // keep-running service, and one an app can override.
+        assert!(foreground_manifest.contains("android:foregroundServiceType=\"specialUse\""));
+        assert!(foreground_manifest.contains("FOREGROUND_SERVICE_SPECIAL_USE"));
+        assert!(foreground_manifest.contains("PROPERTY_SPECIAL_USE_FGS_SUBTYPE"));
+        assert!(!foreground_manifest.contains("CHANGE_NETWORK_STATE"));
         assert!(rules.contains("notifications_foreground.NotificationsForeground"));
         // The type comes from the manifest, so an app may override it.
         assert!(

@@ -1,7 +1,12 @@
 package dev.dioxus.g3_native_plugins.notifications
 
+import android.annotation.TargetApi
 import android.app.Service
+import android.content.ComponentName
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.os.Build
 import android.os.IBinder
 import org.json.JSONObject
 
@@ -40,12 +45,29 @@ class OngoingService : Service() {
         }
         val id = notification.getInt("id")
         val previous = currentId
-        // The two-argument form takes the type from the manifest, so an app
-        // that overrides the declared type needs nothing changed here.
-        startForeground(id, NotificationPoster.build(this, notification, true))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            // Android 14 wants the type named here as well. It is read back
+            // from the manifest rather than written in, so an app that
+            // overrides the declared type needs nothing changed here.
+            startForeground(id, NotificationPoster.build(this, notification, true), declaredType())
+        } else {
+            startForeground(id, NotificationPoster.build(this, notification, true))
+        }
         if (previous != null && previous != id) NotificationPoster.manager(this).cancel(previous)
         currentId = id
         return START_NOT_STICKY
+    }
+
+    @TargetApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    private fun declaredType(): Int = try {
+        packageManager.getServiceInfo(
+            ComponentName(this, OngoingService::class.java),
+            PackageManager.ComponentInfoFlags.of(0),
+        ).foregroundServiceType
+    } catch (_: Exception) {
+        // The service is running, so it is declared; this is the default
+        // the foreground-service module declares it with.
+        ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
     }
 
     override fun onDestroy() {

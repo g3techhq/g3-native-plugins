@@ -13,7 +13,10 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.contract.ActivityResultContracts
 import java.lang.ref.WeakReference
+import java.util.concurrent.atomic.AtomicInteger
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -38,11 +41,14 @@ class NotificationsPlugin(private val activity: Activity) {
         // again for the new one; a listener left on the old Activity would
         // never hear another Intent.
         private var listenerOwner = WeakReference<Activity>(null)
-        private var launchIntentConsumed = false
+        private val requestKeys = AtomicInteger()
     }
 
     private val context: Context = activity.applicationContext
     private val manager: NotificationManager = NotificationPoster.manager(context)
+
+    /** A request whose dialog may be open: it reports prompt until answered. */
+    @Volatile private var requesting = false
 
     // Named errorJson, not error: kotlin.error() throws, and a member named
     // the same would be a very quiet trap for whoever edits this next.
@@ -60,9 +66,16 @@ class NotificationsPlugin(private val activity: Activity) {
         // Intent state and listener registration belong on the main thread;
         // Rust calls from a native thread.
         activity.runOnUiThread {
-            if (!launchIntentConsumed) {
-                launchIntentConsumed = true
-                consume(activity.intent)
+            // consume() strips the tap off the Intent, so a recreated Activity
+            // reading the same Intent finds nothing and a new Activity in the
+            // same process still gets its own. Opening from Recents replays
+            // the task's first Intent with its extras intact, even after
+            // process death; that tap was reported when it happened.
+            val launch = activity.intent
+            if (launch != null &&
+                (launch.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0
+            ) {
+                consume(launch)
             }
             val owner = activity as? ComponentActivity ?: return@runOnUiThread
             if (listenerOwner.get() === activity) return@runOnUiThread
@@ -107,6 +120,7 @@ class NotificationsPlugin(private val activity: Activity) {
      * denied with no rationale wanted. Remembering that a request was made
      * tells them apart, the same as the camera plugin, and here it is kept
      * across launches because a notification prompt is usually asked once.
+     * Only an answer is remembered, so the open dialog does not read as denied.
      */
     fun checkPermissionsFromRust(): String {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
@@ -118,24 +132,66 @@ class NotificationsPlugin(private val activity: Activity) {
             activity.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED ->
                 if (manager.areNotificationsEnabled()) "granted" else "denied"
             activity.shouldShowRequestPermissionRationale(permission) -> "prompt-with-rationale"
+            requesting -> "prompt"
             context.getSharedPreferences(Keys.PREFERENCES, Context.MODE_PRIVATE)
                 .getBoolean(ASKED, false) -> "denied"
             else -> "prompt"
         }
     }
 
+    private fun recordAsked() {
+        context.getSharedPreferences(Keys.PREFERENCES, Context.MODE_PRIVATE)
+            .edit().putBoolean(ASKED, true).apply()
+    }
+
     fun requestPermissionsFromRust() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
         val permission = Manifest.permission.POST_NOTIFICATIONS
+        val owner = activity as? ComponentActivity
+        // Marked before the post, so a check straight after this call already
+        // sees the request rather than the last answer.
+        if (owner != null) {
+            synchronized(this) {
+                if (requesting) return
+                requesting = true
+            }
+        }
         activity.runOnUiThread {
             if (activity.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED) {
+                requesting = false
                 return@runOnUiThread
             }
-            // The answer lands on onRequestPermissionsResult, which a library
-            // cannot override, so Rust polls checkPermissions instead.
-            activity.requestPermissions(arrayOf(permission), REQUEST_PERMISSION)
-            context.getSharedPreferences(Keys.PREFERENCES, Context.MODE_PRIVATE)
-                .edit().putBoolean(ASKED, true).apply()
+            if (owner == null) {
+                // Without the result registry the answer lands on
+                // onRequestPermissionsResult, which a library cannot override,
+                // so the ask is recorded now and Rust polls.
+                activity.requestPermissions(arrayOf(permission), REQUEST_PERMISSION)
+                recordAsked()
+                return@runOnUiThread
+            }
+            // A key per request, unregistered once it answers. A request cut
+            // off by recreation never answers; the rebuilt plugin starts with
+            // nothing in flight.
+            val key = "g3_native_plugins.notifications.${requestKeys.incrementAndGet()}"
+            lateinit var launcher: ActivityResultLauncher<Array<String>>
+            launcher = owner.activityResultRegistry.register(
+                key,
+                ActivityResultContracts.RequestMultiplePermissions(),
+            ) { results ->
+                // An empty answer is a dialog dismissed without a choice,
+                // which Android does not count as a refusal either.
+                if (results.isNotEmpty()) recordAsked()
+                requesting = false
+                launcher.unregister()
+            }
+            try {
+                launcher.launch(arrayOf(permission))
+            } catch (_: Exception) {
+                // Thrown on the main thread, so it is caught here or it ends
+                // the app; nothing was asked, so nothing stays in flight.
+                requesting = false
+                launcher.unregister()
+            }
         }
     }
 

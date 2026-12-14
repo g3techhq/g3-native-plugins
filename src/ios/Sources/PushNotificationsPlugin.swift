@@ -29,6 +29,7 @@ public class PushNotificationsPlugin: NSObject {
     private static var token: String?
     private static var hooksInstalled = false
     private static var launchObserver: NSObjectProtocol?
+    private static var keptDelegate: UIApplicationDelegate?
 
     @objc
     public func prepareFromRust() {
@@ -136,31 +137,53 @@ public class PushNotificationsPlugin: NSObject {
 
         // Added one at a time with the block's own type: a block passed on as
         // `Any` is not guaranteed to reach the runtime as a block.
-        add(
+        var added = false
+        added = add(
             cls,
             #selector(UIApplicationDelegate.application(_:didRegisterForRemoteNotificationsWithDeviceToken:)),
             imp_implementationWithBlock(registered),
             "v@:@@"
-        )
-        add(
+        ) || added
+        added = add(
             cls,
             #selector(UIApplicationDelegate.application(_:didFailToRegisterForRemoteNotificationsWithError:)),
             imp_implementationWithBlock(failed),
             "v@:@@"
-        )
-        add(
+        ) || added
+        added = add(
             cls,
             #selector(UIApplicationDelegate.application(_:didReceiveRemoteNotification:fetchCompletionHandler:)),
             imp_implementationWithBlock(data),
             "v@:@@@?"
-        )
+        ) || added
+        if added {
+            refreshDelegate()
+        }
         hooksInstalled = true
         NSLog("[PushNotificationsPlugin] delegate hooks installed on \(cls)")
     }
 
-    private static func add(_ cls: AnyClass, _ selector: Selector, _ imp: IMP, _ types: String) {
+    private static func add(_ cls: AnyClass, _ selector: Selector, _ imp: IMP, _ types: String) -> Bool {
         if !class_addMethod(cls, selector, imp, types) {
             NSLog("[PushNotificationsPlugin] \(cls) already implements \(selector); leaving it alone")
+            return false
         }
+        return true
+    }
+
+    /// UIKit reads which optional methods the app delegate implements when the
+    /// delegate is assigned and caches the answers, so a method added since is
+    /// never called: the token would never arrive. Assigning the same delegate
+    /// again makes it ask again. Only reached from the main queue or the launch
+    /// notification, both after UIApplicationMain has created the application.
+    private static func refreshDelegate() {
+        let app = UIApplication.shared
+        guard let delegate = app.delegate else { return }
+        // UIKit owns the delegate UIApplicationMain created and lets go of it
+        // when the property is set; without this reference the delegate would
+        // be freed once this function returns, leaving the app pointing at it.
+        keptDelegate = delegate
+        app.delegate = nil
+        app.delegate = delegate
     }
 }

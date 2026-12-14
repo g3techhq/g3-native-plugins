@@ -1,6 +1,8 @@
 package dev.dioxus.g3_native_plugins.push_notifications
 
 import android.content.Context
+import com.google.firebase.FirebaseApp
+import com.google.firebase.FirebaseOptions
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import org.json.JSONArray
@@ -10,6 +12,7 @@ internal object PushStore {
     const val PREFERENCES = "g3_native_plugins.push_notifications"
     private const val EVENTS = "events"
     private const val TOKEN = "token"
+    private const val FIREBASE = "firebase"
     private const val LIMIT = 50
 
     /**
@@ -47,6 +50,36 @@ internal object PushStore {
         preferences.edit().putString(TOKEN, token).commit()
         if (token != null) push(context, JSONObject().put("type", "token").put("token", token))
     }
+
+    fun saveFirebase(context: Context, firebase: JSONObject) {
+        context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
+            .edit().putString(FIREBASE, firebase.toString()).commit()
+    }
+
+    fun firebaseOptions(firebase: JSONObject): FirebaseOptions = FirebaseOptions.Builder()
+        .setApplicationId(firebase.getString("applicationId"))
+        .setApiKey(firebase.getString("apiKey"))
+        .setProjectId(firebase.getString("projectId"))
+        .setGcmSenderId(firebase.getString("senderId"))
+        .build()
+
+    /**
+     * Initialize Firebase from the options the last register() was given, for
+     * a process FCM started on its own. Without resources from the
+     * google-services plugin nothing else would, and FCM's own code in the
+     * service expects a default FirebaseApp.
+     */
+    fun ensureFirebase(context: Context) {
+        if (FirebaseApp.getApps(context).isNotEmpty()) return
+        val saved = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
+            .getString(FIREBASE, null) ?: return
+        try {
+            FirebaseApp.initializeApp(context, firebaseOptions(JSONObject(saved)))
+        } catch (_: Exception) {
+            // A racing initialization already made the app, or the saved
+            // values are unreadable; either way there is nothing better to do.
+        }
+    }
 }
 
 /**
@@ -56,6 +89,12 @@ internal object PushStore {
  * and reaches the app only if tapped, as an Intent the plugin reads.
  */
 class PushMessagingService : FirebaseMessagingService() {
+    override fun onCreate() {
+        // Before super, so FCM's own setup in the service finds Firebase.
+        PushStore.ensureFirebase(applicationContext)
+        super.onCreate()
+    }
+
     override fun onNewToken(token: String) {
         PushStore.saveToken(applicationContext, token)
     }

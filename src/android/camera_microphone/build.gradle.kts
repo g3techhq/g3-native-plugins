@@ -39,7 +39,12 @@ tasks.withType<AbstractArchiveTask>().configureEach {
 }
 
 dependencies {
-    // Deliberately none. Permission checks, the Settings intent, and the
-    // rationale flag are all framework APIs from API 23, below the host's
-    // minSdk 24. wry already owns the WebView side of this.
+    // ComponentActivity's result registry, the one way a library hears the
+    // answer to a permission request without owning the Activity. Everything
+    // else (permission checks, the Settings intent, the rationale flag) is
+    // framework API from 23, and wry already owns the WebView side of this.
+    //
+    // compileOnly because the host activity already brings androidx.activity
+    // with it, the same as the deep-links module.
+    compileOnly("androidx.activity:activity-ktx:1.9.0")
 }

@@ -91,6 +91,40 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Android: a Kotlin exception thrown inside a plugin call is cleared and
+  becomes that call's error. It was left pending on a thread attached for
+  good, which made every later JNI call on it illegal.
+- Android: no plugin is built before there is an Activity. Manganis hands
+  over the Application until then, which the plugins cannot take.
+- `auth`: a sign-in that fails (a missing entitlement, a failed token
+  exchange, no browser) is an `Err` from `poll_auth_result`, on Android, iOS
+  and in a hosted page. A cancelled one still ends with no result.
+- `deep-links` on iOS: links reach the app again. tao's app delegate already
+  has the link methods, so adding them did nothing; they are now wrapped, and
+  the scene delegate's are too, for apps on the UIScene life cycle that `dx`
+  now sets up.
+- `deep-links`, `notifications` and `push-notifications` on Android: a launch
+  Intent is read once per Intent rather than once per process, and one
+  replayed from Recents is skipped.
+- `geolocation` (both platforms) and `in-app-purchases` (iOS): a state check
+  right after a start reports the request as running.
+- `in-app-purchases` on Android: one Play Billing client per process, so a
+  recreated Activity no longer leaks one or loses a purchase.
+- `camera-microphone` and `notifications` on Android: a permission reports
+  `prompt` while its dialog is open, and a refusal is remembered across
+  launches.
+- `foreground-service`: the service is declared `specialUse` rather than
+  `connectedDevice`, which Play rejects for a service that only keeps the
+  app running.
+- `push-notifications` on Android: Firebase is set up from the saved options
+  when a push starts the app cold.
+- `push-notifications` on iOS: the app delegate is set again after methods
+  are added to it, since UIKit only asks it what it implements when it is set.
+- `updater` on Android: a failure to open the install screen or a link is
+  reported rather than crashing the app.
+- `updater` on desktop: only a real store page is opened for an entry marked
+  as one, and endpoints and downloads must be HTTPS.
+
 - Android media: hold CPU and Wi-Fi playback locks through buffering so
   screen-off streaming can refill its buffer. Explicit pause releases them
   immediately, independently of the foreground-service grace period; stopping

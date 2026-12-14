@@ -1,19 +1,24 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <!-- Android 14 asks every foreground service for a type and its
-         permission. connectedDevice is for an app talking to another device,
-         over Bluetooth, USB or the network, while the user is elsewhere. -->
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
-    <!-- connectedDevice also needs one permission from a fixed list; this is
-         the network one, a normal permission with nothing to ask. -->
-    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
+         permission. None of the specific types fits a service whose only job
+         is keeping the app awake for its notification's buttons, and Play
+         rejects a specific type the app's work does not match, so the default
+         is specialUse, explained by the property below for Play's review. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
 
     <application>
-        <!-- An app whose work is another kind replaces the type (and declares
-             that type's permission) with tools:replace="android:foregroundServiceType". -->
+        <!-- An app whose work is one of the specific kinds replaces the type
+             (and declares that type's permission) with
+             tools:replace="android:foregroundServiceType"; the README shows
+             how. -->
         <service
             android:name="dev.dioxus.g3_native_plugins.notifications.OngoingService"
             android:exported="false"
-            android:foregroundServiceType="connectedDevice" />
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps the app running while its ongoing notification is shown, so the notification's buttons take effect immediately. Stops when the user ends the activity or removes the app from recents." />
+        </service>
     </application>
 </manifest>

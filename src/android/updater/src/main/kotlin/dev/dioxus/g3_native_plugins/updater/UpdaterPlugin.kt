@@ -6,6 +6,9 @@ import android.net.Uri
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URI
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import org.json.JSONObject
 
 /**
@@ -95,11 +98,27 @@ class UpdaterPlugin(private val activity: Activity) {
      * Open a store page (Google Play) or any link with whatever the system
      * has for it, for an update this app does not install itself.
      */
-    fun openUrlFromRust(url: String): String = try {
+    fun openUrlFromRust(url: String): String {
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        activity.runOnUiThread { activity.startActivity(intent) }
-        "{}"
-    } catch (failure: Exception) {
-        errorJson("Could not open ${url}: ${failure.message ?: failure.javaClass.simpleName}")
+        // startActivity throws on the main thread, where a catch around the
+        // post would never see it and the exception would take the app down.
+        // So the runnable catches, and this waits for its answer to return it.
+        val outcome = AtomicReference<String>("{}")
+        val done = CountDownLatch(1)
+        activity.runOnUiThread {
+            try {
+                activity.startActivity(intent)
+            } catch (failure: Exception) {
+                outcome.set(
+                    errorJson("Could not open ${url}: ${failure.message ?: failure.javaClass.simpleName}"),
+                )
+            } finally {
+                done.countDown()
+            }
+        }
+        // A main thread too busy to answer is not worth hanging the updater
+        // over; the runnable still runs, and still cannot crash.
+        done.await(5, TimeUnit.SECONDS)
+        return outcome.get()
     }
 }

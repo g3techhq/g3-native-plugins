@@ -21,8 +21,9 @@ import StoreKit
  * state read off the device.
  */
 // Sendable because every stored property is read and written only under
-// `lock` (with `withLock`, which unlike `lock()`/`unlock()` may be called from
-// the async tasks below in Swift 6).
+// `lock` (through `locked`, which unlike `lock()`/`unlock()` may be called from
+// the async tasks below in Swift 6, and unlike `NSLock.withLock` is not limited
+// to newer releases than the iOS 15 this deploys to).
 @objc(InAppPurchasesPlugin)
 public class InAppPurchasesPlugin: NSObject, @unchecked Sendable {
 
@@ -43,7 +44,7 @@ public class InAppPurchasesPlugin: NSObject, @unchecked Sendable {
 
     @objc
     public func prepareFromRust() {
-        let alreadyListening = lock.withLock { updatesTask != nil }
+        let alreadyListening = locked { updatesTask != nil }
         if alreadyListening { return }
 
         let task = Task.detached { [weak self] in
@@ -58,7 +59,7 @@ public class InAppPurchasesPlugin: NSObject, @unchecked Sendable {
                 }
             }
         }
-        lock.withLock { updatesTask = task }
+        locked { updatesTask = task }
 
         Task { await publishEntitlements() }
     }
@@ -79,7 +80,7 @@ public class InAppPurchasesPlugin: NSObject, @unchecked Sendable {
             }
             do {
                 let fetched = try await Product.products(for: ids)
-                lock.withLock {
+                locked {
                     for product in fetched { loaded[product.id] = product }
                 }
                 let encoded = fetched.map { StoreCatalogue.product($0) }
@@ -123,12 +124,17 @@ public class InAppPurchasesPlugin: NSObject, @unchecked Sendable {
         // offerId is accepted for a call site shared with Android and ignored:
         // StoreKit applies an introductory offer itself when the user qualifies,
         // and a promotional offer needs a server signature this cannot make.
+        //
+        // Purchasing from this call on, not from when the product lookup
+        // returns: Rust polls right after this returns, and an idle answer
+        // then reads as a purchase that settled with nothing to show. Every
+        // way out of the task below clears it.
+        setPurchasing(true)
         Task {
             guard let product = await product(for: productId) else {
                 publishPurchaseError("No product called \(productId) is available to buy.")
                 return
             }
-            setPurchasing(true)
             do {
                 var options: Set<Product.PurchaseOption> = []
                 if let accountToken = accountToken { options.insert(.appAccountToken(accountToken)) }
@@ -158,10 +164,10 @@ public class InAppPurchasesPlugin: NSObject, @unchecked Sendable {
     }
 
     private func product(for id: String) async -> Product? {
-        let cached = lock.withLock { loaded[id] }
+        let cached = locked { loaded[id] }
         if let cached = cached { return cached }
         guard let fetched = try? await Product.products(for: [id]).first else { return nil }
-        lock.withLock { loaded[id] = fetched }
+        locked { loaded[id] = fetched }
         return fetched
     }
 
@@ -263,7 +269,7 @@ public class InAppPurchasesPlugin: NSObject, @unchecked Sendable {
 
     @objc
     public func takeProductsFromRust() -> String? {
-        lock.withLock {
+        locked {
             let taken = products
             products = nil
             return taken
@@ -272,7 +278,7 @@ public class InAppPurchasesPlugin: NSObject, @unchecked Sendable {
 
     @objc
     public func takeEntitlementsFromRust() -> String? {
-        lock.withLock {
+        locked {
             let taken = entitlements
             entitlements = nil
             return taken
@@ -281,13 +287,13 @@ public class InAppPurchasesPlugin: NSObject, @unchecked Sendable {
 
     @objc
     public func getPurchaseStateFromRust() -> String {
-        lock.withLock { purchasing ? Self.statePurchasing : Self.stateIdle }
+        locked { purchasing ? Self.statePurchasing : Self.stateIdle }
     }
 
     // MARK: - Internals
 
     private func publish(_ json: String, isProducts: Bool) {
-        lock.withLock {
+        locked {
             if isProducts {
                 products = json
             } else {
@@ -302,6 +308,12 @@ public class InAppPurchasesPlugin: NSObject, @unchecked Sendable {
     }
 
     private func setPurchasing(_ value: Bool) {
-        lock.withLock { purchasing = value }
+        locked { purchasing = value }
+    }
+
+    private func locked<T>(_ body: () throws -> T) rethrows -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        return try body()
     }
 }

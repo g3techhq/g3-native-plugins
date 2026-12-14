@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.Intent
 import androidx.activity.ComponentActivity
 import com.google.firebase.FirebaseApp
-import com.google.firebase.FirebaseOptions
 import com.google.firebase.messaging.FirebaseMessaging
 import java.lang.ref.WeakReference
 import org.json.JSONObject
@@ -34,7 +33,6 @@ class PushNotificationsPlugin(private val activity: Activity) {
         // again for the new one; a listener left on the old Activity would
         // never hear another Intent.
         private var listenerOwner = WeakReference<Activity>(null)
-        private var launchIntentConsumed = false
         private const val MESSAGE_ID = "google.message_id"
     }
 
@@ -47,9 +45,16 @@ class PushNotificationsPlugin(private val activity: Activity) {
 
     fun prepareFromRust() {
         activity.runOnUiThread {
-            if (!launchIntentConsumed) {
-                launchIntentConsumed = true
-                consume(activity.intent)
+            // consume() strips the message id off the Intent, so a recreated
+            // Activity reading the same Intent finds nothing and a new
+            // Activity in the same process still gets its own. Opening from
+            // Recents replays the task's first Intent with its extras intact,
+            // even after process death; that tap was reported when it happened.
+            val launch = activity.intent
+            if (launch != null &&
+                (launch.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0
+            ) {
+                consume(launch)
             }
             val owner = activity as? ComponentActivity ?: return@runOnUiThread
             if (listenerOwner.get() === activity) return@runOnUiThread
@@ -91,18 +96,17 @@ class PushNotificationsPlugin(private val activity: Activity) {
     }
 
     private fun ensureFirebase(configJson: String) {
+        val firebase = JSONObject(configJson).optJSONObject("firebase")
+        // Kept for PushMessagingService, which FCM can start in a fresh
+        // process that never runs this plugin and so has no FirebaseApp.
+        if (firebase != null) PushStore.saveFirebase(context, firebase)
         if (FirebaseApp.getApps(context).isNotEmpty()) return
-        val config = JSONObject(configJson)
-        val firebase = config.optJSONObject("firebase")
-            ?: throw IllegalStateException(
+        if (firebase == null) {
+            throw IllegalStateException(
                 "Firebase is not configured: pass FirebaseOptions to register()",
             )
-        val options = FirebaseOptions.Builder()
-            .setApplicationId(firebase.getString("applicationId"))
-            .setApiKey(firebase.getString("apiKey"))
-            .setProjectId(firebase.getString("projectId"))
-            .setGcmSenderId(firebase.getString("senderId"))
-            .build()
+        }
+        val options = PushStore.firebaseOptions(firebase)
         FirebaseApp.initializeApp(context, options)
     }
 

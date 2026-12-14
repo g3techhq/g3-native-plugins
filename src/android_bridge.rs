@@ -389,12 +389,58 @@ impl Setup {
 /// the length of its closure, and Dioxus calls plugins from the same few
 /// worker threads over and over, so detaching after each call would only buy
 /// another attach on the next one.
+///
+/// A Kotlin exception is cleared here and becomes the call's error. jni
+/// leaves it pending, and on a thread attached for good it would stay pending
+/// for the life of the thread: every later JNI call on it would be illegal,
+/// which CheckJNI aborts on and a release build gets wrong in silence.
 fn with_activity<R>(
     vm: &JavaVM,
     call: impl FnOnce(&mut JNIEnv<'_>, &JObject<'_>) -> Result<R, String>,
 ) -> Result<R, String> {
     vm.attach_current_thread_permanently()
         .map_err(|error| format!("Failed to attach plugin thread: {error}"))?;
-    manganis::android::with_activity(|env, activity| Some(call(env, activity)))
-        .ok_or_else(|| "No Android Activity is available".to_string())?
+    manganis::android::with_activity(|env, activity| {
+        let _ = take_exception(env);
+        // Before an Activity is set, manganis hands over the Application,
+        // which the plugins' `(Activity)` constructors and their window and
+        // dialog calls cannot take.
+        if !env
+            .is_instance_of(activity, "android/app/Activity")
+            .unwrap_or(false)
+        {
+            let _ = take_exception(env);
+            return Some(Err("No Android Activity is available yet".to_string()));
+        }
+        let result = call(env, activity);
+        Some(match take_exception(env) {
+            Some(exception) => Err(exception),
+            None => result,
+        })
+    })
+    .ok_or_else(|| "No Android Activity is available".to_string())?
+}
+
+/// Clear a pending Kotlin exception, and describe it.
+fn take_exception(env: &mut JNIEnv<'_>) -> Option<String> {
+    if !env.exception_check().unwrap_or(false) {
+        return None;
+    }
+    let throwable = env.exception_occurred().ok();
+    let _ = env.exception_clear();
+    // Only once it is cleared may anything else be called, its own
+    // `toString` included.
+    let description = throwable.and_then(|throwable| {
+        let text = env
+            .call_method(&throwable, "toString", "()Ljava/lang/String;", &[])
+            .and_then(|value| value.l())
+            .ok()?;
+        let text = JString::from(text);
+        env.get_string(&text).ok().map(String::from)
+    });
+    let _ = env.exception_clear();
+    Some(format!(
+        "The Android plugin threw {}",
+        description.as_deref().unwrap_or("an exception")
+    ))
 }

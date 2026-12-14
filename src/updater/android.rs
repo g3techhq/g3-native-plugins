@@ -121,9 +121,7 @@ impl Native {
 
     /// The APK to download, or `None` for a store page.
     pub(super) fn download_url(candidate: &Candidate) -> Result<Option<String>, String> {
-        let store = candidate.installer.as_deref() == Some(release::STORE)
-            || release::is_store_link(&candidate.url);
-        if store {
+        if release::store_or_download(candidate)?.is_none() {
             return Ok(None);
         }
         if cfg!(feature = "updater-install") {

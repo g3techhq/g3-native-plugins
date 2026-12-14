@@ -2,10 +2,15 @@ package dev.dioxus.g3_native_plugins.camera_microphone
 
 import android.Manifest
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
+import androidx.activity.ComponentActivity
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.contract.ActivityResultContracts
+import java.util.concurrent.atomic.AtomicInteger
 import org.json.JSONObject
 
 /**
@@ -29,7 +34,12 @@ class CameraMicrophonePlugin(private val activity: Activity) {
     companion object {
         private const val REQUEST_CAMERA = 7401
         private const val REQUEST_MICROPHONE = 7402
+        private const val PREFERENCES = "g3_native_plugins.camera_microphone"
+        private val requestKeys = AtomicInteger()
     }
+
+    private val preferences =
+        activity.applicationContext.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
 
     private fun stateOf(permission: String): String = when {
         activity.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED -> "granted"
@@ -42,37 +52,49 @@ class CameraMicrophonePlugin(private val activity: Activity) {
     /**
      * Android cannot distinguish "never asked" from "refused for good": both
      * report denied with no rationale wanted. The two are told apart by
-     * remembering that a request was made, so a second look after a refusal
-     * reports denied rather than inviting a prompt that will not appear.
+     * remembering that the user answered a request, so a second look after a
+     * refusal reports denied rather than inviting a prompt that will not
+     * appear. Kept across launches, since a refusal is.
+     *
+     * Only an answer counts. Recording the ask as it is made reported denied
+     * for as long as the dialog was open, so a request in flight reports
+     * prompt instead, and the record waits for the result.
      */
-    private var askedCamera = false
-    private var askedMicrophone = false
+    private val inFlight = mutableSetOf<String>()
 
-    private fun reportedState(permission: String, asked: Boolean): String {
+    private fun askedKey(permission: String) = "asked.$permission"
+
+    private fun reportedState(permission: String): String {
         val state = stateOf(permission)
-        return if (state == "prompt" && asked) "denied" else state
+        if (state != "prompt") return state
+        if (synchronized(inFlight) { permission in inFlight }) return "prompt"
+        return if (preferences.getBoolean(askedKey(permission), false)) "denied" else state
     }
 
     fun checkPermissionsFromRust(): String = JSONObject()
-        .put("camera", reportedState(Manifest.permission.CAMERA, askedCamera))
-        .put("microphone", reportedState(Manifest.permission.RECORD_AUDIO, askedMicrophone))
+        .put("camera", reportedState(Manifest.permission.CAMERA))
+        .put("microphone", reportedState(Manifest.permission.RECORD_AUDIO))
         .toString()
 
     fun requestCameraFromRust() {
         request(Manifest.permission.CAMERA, REQUEST_CAMERA)
-        askedCamera = true
     }
 
     fun requestMicrophoneFromRust() {
         // MODIFY_AUDIO_SETTINGS goes with it, matching what wry asks for when
         // the page requests audio capture, so the two paths agree.
         request(Manifest.permission.RECORD_AUDIO, REQUEST_MICROPHONE)
-        askedMicrophone = true
     }
 
     private fun request(permission: String, code: Int) {
+        val owner = activity as? ComponentActivity
+        // Marked before the post, so a check straight after this call already
+        // sees the request rather than the last answer.
+        if (owner != null && !synchronized(inFlight) { inFlight.add(permission) }) return
+        val settle = { synchronized(inFlight) { inFlight.remove(permission) } }
         activity.runOnUiThread {
             if (activity.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED) {
+                settle()
                 return@runOnUiThread
             }
             val permissions = if (permission == Manifest.permission.RECORD_AUDIO) {
@@ -80,10 +102,40 @@ class CameraMicrophonePlugin(private val activity: Activity) {
             } else {
                 arrayOf(permission)
             }
-            // The answer lands on onRequestPermissionsResult, an Activity
-            // callback a library cannot override from outside, so the Rust side
-            // polls checkPermissions instead of waiting on a hook.
-            activity.requestPermissions(permissions, code)
+            if (owner == null) {
+                // Without the result registry the answer lands on
+                // onRequestPermissionsResult, which a library cannot override,
+                // so the ask is recorded now and Rust polls.
+                activity.requestPermissions(permissions, code)
+                preferences.edit().putBoolean(askedKey(permission), true).apply()
+                return@runOnUiThread
+            }
+            // The registry is how a library hears the answer without owning
+            // the Activity. A key per request, unregistered once it answers;
+            // a request cut off by recreation simply never answers, and the
+            // rebuilt plugin starts with nothing in flight.
+            val key = "g3_native_plugins.camera_microphone.${requestKeys.incrementAndGet()}"
+            lateinit var launcher: ActivityResultLauncher<Array<String>>
+            launcher = owner.activityResultRegistry.register(
+                key,
+                ActivityResultContracts.RequestMultiplePermissions(),
+            ) { results ->
+                // An empty answer is a dialog dismissed without a choice,
+                // which Android does not count as a refusal either.
+                if (results.isNotEmpty()) {
+                    preferences.edit().putBoolean(askedKey(permission), true).apply()
+                }
+                settle()
+                launcher.unregister()
+            }
+            try {
+                launcher.launch(permissions)
+            } catch (_: Exception) {
+                // Thrown on the main thread, so it is caught here or it ends
+                // the app; nothing was asked, so nothing stays in flight.
+                settle()
+                launcher.unregister()
+            }
         }
     }
 

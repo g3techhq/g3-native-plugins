@@ -20,7 +20,7 @@ thread_local! {
 struct State {
     values: Map<String, Value>,
     links: VecDeque<String>,
-    auth_results: VecDeque<String>,
+    auth_results: VecDeque<Result<String, String>>,
     events: Option<web_sys::EventSource>,
 }
 
@@ -77,7 +77,7 @@ pub(crate) fn take_link() -> Option<String> {
     not(feature = "auth"),
     expect(dead_code, reason = "only the auth plugin takes them")
 )]
-pub(crate) fn take_auth_result() -> Option<String> {
+pub(crate) fn take_auth_result() -> Option<Result<String, String>> {
     connect();
     STATE.with(|state| state.borrow_mut().auth_results.pop_front())
 }
@@ -139,11 +139,12 @@ fn connect() {
                     }
                 }
                 if let Some(results) = message.get("auth").and_then(Value::as_array) {
-                    state.auth_results.extend(
-                        results
-                            .iter()
-                            .filter_map(|result| result.as_str().map(str::to_owned)),
-                    );
+                    state
+                        .auth_results
+                        .extend(results.iter().filter_map(|result| match result {
+                            Value::String(credential) => Some(Ok(credential.clone())),
+                            _ => Some(Err(result.get("error")?.as_str()?.to_owned())),
+                        }));
                 }
                 if let Some(links) = message.get("links").and_then(Value::as_array) {
                     state.links.extend(

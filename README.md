@@ -205,7 +205,7 @@ plugins.auth.write().start_apple_auth_in_browser(&start_url, &return_url)?;
 if let Some(credential) = plugins.auth.write().poll_auth_result()? {
     // Send the Google ID token or Apple credential to your server.
 } else if !plugins.auth.write().is_auth_awaiting() {
-    // The flow ended without a credential: cancellation or refusal.
+    // The flow ended with neither a credential nor an error: the user cancelled.
 }
 ```
 
@@ -220,15 +220,25 @@ supplied. Consume the stored challenge once, compare state, validate the token
 nonce, and exchange the authorization code with Apple before creating a local
 session. g3-auth's `GoogleSignIn` and `AppleSignIn` do all of this.
 
+Sign in with Apple on iOS needs the `com.apple.developer.applesignin`
+entitlement (`["Default"]`): the Sign in with Apple capability on the App ID,
+in the provisioning profile, and in the entitlements the app is signed with.
+Without it no sheet appears and iOS answers the request at once with an
+unknown error (`com.apple.AuthenticationServices.AuthorizationError` 1000).
+The plugin reports that, and any other real failure such as a refused Google
+token exchange, as an error carrying the error's domain and code. Only the
+user backing out of the sheet ends a flow with neither a credential nor an
+error.
+
 `start_google_auth` takes the **web** client id on Android, from your own
 Google Cloud project — the one ending `.apps.googleusercontent.com`, not the
 Android client id. It is a parameter rather than a crate constant because it
 names one project: Credential Manager checks it against an Android client
 registered in that same project for your package name and signing
 certificate, so an id belonging to another app cannot work however well formed
-it is. A wrong or unregistered id fails exactly like a missing account — no
-credential, no explanation — so check the registration first when sign-in
-returns `None` unexpectedly.
+it is. A wrong or unregistered id fails exactly like a missing account — an
+`Err` from Credential Manager that says nothing about the id — so check the
+registration first when sign-in fails unexpectedly.
 
 On iOS it takes the **iOS** client id from the same project instead. Google
 refuses OAuth inside an embedded WKWebView, which is what a Dioxus app's UI
@@ -488,8 +498,10 @@ match state.camera {
 }
 ```
 
-Prompt results arrive on a callback a library cannot hook, so poll
-`check_permissions()` after requesting, the same as geolocation.
+Requesting returns at once; poll `check_permissions()` for the answer. On
+Android the request goes through the Activity's result registry, so while the
+dialog is open the state stays `Prompt`, and a refusal is remembered (across
+launches) only once the user has answered.
 
 One interaction worth knowing: if the app also uses the `media` feature, that
 plugin claims a `.playback` audio session, which has **no input** — a microphone
@@ -669,10 +681,13 @@ queue: the `EXTRA_TEXT` as it came, which is often a sentence around a link
 rather than a URL, so parse it rather than route on it directly.
 
 **Cold start on iOS is the one timing-sensitive case.** A link that starts the
-app is delivered before any plugin exists, so it is recovered from the launch
-options via `UIApplication.didFinishLaunchingNotification` — which only works if
-`prepare()` ran before launching finished. Preparing from a component effect is
-usually too late for that one case; preparing in `main` is not. Android has no
+app is delivered before any plugin exists. Under the UIScene life cycle (which
+the Dioxus fork's `dx` turns on for every app) it arrives only in the first
+scene's connection options, so the plugin has to hook the scene delegate
+before that scene connects; without scenes it is in the launch options. Both
+are done from `UIApplication.didFinishLaunchingNotification`, which only works
+if `prepare()` ran before launching finished. Preparing from a component
+effect is usually too late for that one case; preparing in `main` is not. Android has no
 such constraint: the launch Intent stays readable on the Activity, so timing
 does not matter there.
 
@@ -690,11 +705,15 @@ On the web the browser hands the app its URL directly and the router already
 routes it; macOS delivers nothing here. Both are inert, so callers need no
 `cfg` of their own.
 
-The iOS implementation adds `application(_:continue:restorationHandler:)` and
-`application(_:open:options:)` to the live app delegate's class at runtime,
-because the delegate belongs to the windowing layer Dioxus runs on and
-implements neither. It only ever adds: a delegate that already implements one
-keeps its own, and the plugin logs instead of displacing it.
+The iOS implementation hooks the delegates' classes at runtime, because both
+belong to tao, the windowing layer Dioxus runs on, which takes links only to
+raise an event Dioxus ignores. On the app delegate it hooks
+`application(_:continue:restorationHandler:)` and
+`application(_:open:options:)`; on the scene delegate
+`scene(_:willConnectTo:options:)`, `scene(_:openURLContexts:)` and
+`scene(_:continue:)`. A method the class already implements is wrapped rather
+than replaced: the link is queued and the original still runs. A method it
+lacks is added.
 
 ### Serving the well-known files
 
@@ -886,12 +905,38 @@ plugins.notifications.write().stop_foreground()?;
 ```
 
 The notification cannot be swiped away, and its buttons leave it up. Swiping
-the app out of recents stops the service. It is declared with the
-`connectedDevice` type (with `FOREGROUND_SERVICE_CONNECTED_DEVICE` and
-`CHANGE_NETWORK_STATE`), for an app working with another device; an app whose
-work is another kind overrides `android:foregroundServiceType` on
-`dev.dioxus.g3_native_plugins.notifications.OngoingService` in its own
-manifest. iOS has no foreground services, and the calls are inert there.
+the app out of recents stops the service. iOS has no foreground services, and
+the calls are inert there.
+
+On Android 14 and later every foreground service needs a type. The service is
+declared `specialUse` (with `FOREGROUND_SERVICE_SPECIAL_USE` and a
+`PROPERTY_SPECIAL_USE_FGS_SUBTYPE` explaining it), since keeping the app awake
+for a notification's buttons fits none of the specific types, and Google Play
+rejects a specific type the app's work does not match. Play still asks for a
+justification of `specialUse` in the Play Console. An app whose work is one of
+the specific kinds (`mediaPlayback`, `connectedDevice`, `location`, …) should
+declare that instead, replacing the type with the manifest merger and
+declaring that type's permission, and removing the special-use one:
+
+```xml
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
+    <uses-permission
+        android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"
+        tools:node="remove" />
+    <application>
+        <service
+            android:name="dev.dioxus.g3_native_plugins.notifications.OngoingService"
+            android:foregroundServiceType="connectedDevice"
+            tools:replace="android:foregroundServiceType" />
+    </application>
+</manifest>
+```
+
+The service reads its type back from the merged manifest when it starts, so
+nothing else changes.
 
 ## Push Notifications
 
@@ -932,7 +977,10 @@ to send through.
 - **Android** needs a Firebase project with the app registered. Firebase is
   normally configured by the `google-services` Gradle plugin, which a
   generated Dioxus Gradle project cannot run, so the four values are passed to
-  `register()` and Firebase is initialized from them at run time. The
+  `register()` and Firebase is initialized from them at run time. They are
+  also saved, so when FCM starts the app's process on its own to deliver a
+  message or a new token, Firebase is initialized there before any app code
+  runs; a message that arrives before the first `register()` cannot be. The
   `firebase-messaging` dependency lives in its own Gradle module, which is why
   push is a separate feature: an app with only local notifications does not
   carry Firebase.

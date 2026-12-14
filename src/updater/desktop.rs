@@ -44,7 +44,10 @@ impl Native {
         let agent = ureq::Agent::config_builder()
             .tls_config(tls)
             .http_status_as_error(false)
-            .https_only(false)
+            // The release feed is not signed, so a plain-HTTP one could be
+            // rewritten in transit to offer anything the key did not sign
+            // (a store link, a release that never installs).
+            .https_only(true)
             .build()
             .into();
         Ok(Self { agent })
@@ -81,9 +84,7 @@ impl Native {
     /// A store page (the Microsoft Store, the Mac App Store, Flathub) has
     /// nothing to download: it is opened.
     pub(super) fn download_url(candidate: &Candidate) -> Result<Option<String>, String> {
-        let store = candidate.installer.as_deref() == Some(release::STORE)
-            || release::is_store_link(&candidate.url);
-        Ok((!store).then(|| candidate.url.clone()))
+        release::store_or_download(candidate)
     }
 
     /// Unpack the verified download and install it, which exits the process

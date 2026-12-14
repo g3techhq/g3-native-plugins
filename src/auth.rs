@@ -37,6 +37,10 @@ unsafe extern "Swift" {
     /// Returns and clears the completed authentication result, if any.
     pub fn getPendingResult(this: &AuthPlugin) -> Option<String>;
 
+    /// Returns and clears why the last sign-in failed, if it failed rather
+    /// than being cancelled.
+    pub fn getPendingError(this: &AuthPlugin) -> Option<String>;
+
     /// Returns the current native authentication state.
     pub fn getAuthState(this: &AuthPlugin) -> Option<String>;
 }
@@ -165,7 +169,7 @@ impl Auth {
         #[cfg(feature = "hosted-page")]
         if let Some(result) = crate::hosted::page::take_auth_result() {
             self.started = None;
-            return Ok(Some(result));
+            return result.map(Some);
         }
         Ok(None)
     }
@@ -384,14 +388,28 @@ impl Auth {
     /// on iOS returns a JSON object containing `identity_token` and, on the
     /// first authorization, any email and display name Apple supplied; Apple on
     /// Android returns the App Link the server sent the app back with.
+    ///
+    /// A sign-in that failed (a missing entitlement, a failed token exchange)
+    /// is an `Err` with the platform's reason, once. One the user cancelled
+    /// ends with no result and no error.
     pub fn poll_auth_result(&mut self) -> Result<Option<String>, String> {
         let plugin = self.get_plugin()?;
 
         #[cfg(target_os = "android")]
-        return plugin.call_string("getPendingResult");
+        {
+            if let Some(error) = plugin.call_string("getPendingError")? {
+                return Err(error);
+            }
+            plugin.call_string("getPendingResult")
+        }
 
         #[cfg(target_os = "ios")]
-        return Ok(getPendingResult(plugin)?);
+        {
+            if let Some(error) = getPendingError(plugin)? {
+                return Err(error);
+            }
+            Ok(getPendingResult(plugin)?)
+        }
     }
 
     /// Returns true while waiting for native sign-in to complete.

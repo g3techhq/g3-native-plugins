@@ -52,7 +52,17 @@ class UpdaterInstallPlugin(private val activity: Activity) {
             Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
             Uri.parse("package:${activity.packageName}"),
         )
-        activity.runOnUiThread { activity.startActivity(intent) }
+        activity.runOnUiThread {
+            // Inside the runnable: startActivity throws on the main thread,
+            // out of reach of anything wrapped around the post.
+            try {
+                activity.startActivity(intent)
+            } catch (failure: Exception) {
+                status = "failed"
+                message = "Could not open the install settings: " +
+                    (failure.message ?: failure.javaClass.simpleName)
+            }
+        }
     }
 
     /**
@@ -129,7 +139,15 @@ class UpdaterInstallPlugin(private val activity: Activity) {
                             message = "The system asked to confirm the install but gave no screen to do it"
                         } else {
                             confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            context.startActivity(confirm)
+                            // onReceive runs on the main thread, where an
+                            // uncaught throw ends the app mid-install.
+                            try {
+                                context.startActivity(confirm)
+                            } catch (failure: Exception) {
+                                status = "failed"
+                                message = "Could not show the install confirmation: " +
+                                    (failure.message ?: failure.javaClass.simpleName)
+                            }
                         }
                     }
                     PackageInstaller.STATUS_SUCCESS -> status = "success"

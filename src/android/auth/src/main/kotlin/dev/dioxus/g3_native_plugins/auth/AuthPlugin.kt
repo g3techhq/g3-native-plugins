@@ -10,12 +10,14 @@ import androidx.browser.customtabs.CustomTabsIntent
 import androidx.core.util.Consumer
 import androidx.credentials.CredentialManager
 import androidx.credentials.GetCredentialRequest
+import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 /**
@@ -36,6 +38,10 @@ import kotlinx.coroutines.launch
  * for an Intent whose URL starts with the return link it was given and holds
  * that URL as the pending result. Coming back to the app any other way (the
  * tab closed, Back) ends the attempt with no result.
+ *
+ * A failure is not a cancellation: it leaves a message in [getPendingError],
+ * which the Rust side reads before the result, so the app can tell "the user
+ * changed their mind" from "sign-in is broken".
  */
 class AuthPlugin(private val activity: Activity) {
     companion object {
@@ -45,6 +51,7 @@ class AuthPlugin(private val activity: Activity) {
 
     private val lock = Object()
     private var pendingResult: String? = null
+    private var pendingError: String? = null
     private var awaiting = false
     private var requestGeneration = 0L
 
@@ -58,7 +65,7 @@ class AuthPlugin(private val activity: Activity) {
      */
     fun startGoogleAuthWithNonceFromRust(serverClientId: String, nonce: String) {
         if (nonce.isEmpty()) {
-            Log.e("Auth", "An empty nonce was supplied for Google sign-in")
+            fail("An empty nonce was supplied for Google sign-in")
             return
         }
         startGoogleAuth(serverClientId, nonce)
@@ -66,32 +73,20 @@ class AuthPlugin(private val activity: Activity) {
 
     private fun startGoogleAuth(serverClientId: String, nonce: String?) {
         if (serverClientId.isEmpty()) {
-            Log.e("Auth", "No server client id was supplied for Google sign-in")
+            fail("No server client id was supplied for Google sign-in")
             return
         }
         val componentActivity = activity as? ComponentActivity
         if (componentActivity == null) {
-            Log.e("Auth", "Google sign-in requires a ComponentActivity")
+            fail("Google sign-in requires a ComponentActivity")
             return
         }
-        val generation = synchronized(lock) {
-            requestGeneration += 1
-            pendingResult = null
-            awaiting = true
-            requestGeneration
-        }
+        val generation = begin()
 
         componentActivity.runOnUiThread {
             componentActivity.lifecycleScope.launch {
-                val credential = startGoogleAuthAsync(componentActivity, serverClientId, nonce)
-                synchronized(lock) {
-                    // If another request started while this one was open, its
-                    // state owns the polling slot and this result is stale.
-                    if (generation == requestGeneration) {
-                        pendingResult = credential
-                        awaiting = false
-                    }
-                }
+                val outcome = startGoogleAuthAsync(componentActivity, serverClientId, nonce)
+                settle(generation, outcome.token, outcome.error)
             }
         }
     }
@@ -111,24 +106,19 @@ class AuthPlugin(private val activity: Activity) {
         val start = Uri.parse(startUrl)
         val expected = Uri.parse(returnUrl)
         if (start.scheme != "https" && start.scheme != "http") {
-            Log.e("Auth", "Sign in with Apple needs an http(s) start URL")
+            fail("Sign in with Apple needs an http(s) start URL")
             return
         }
         if (expected.scheme.isNullOrEmpty() || expected.host.isNullOrEmpty()) {
-            Log.e("Auth", "Sign in with Apple needs an absolute return URL")
+            fail("Sign in with Apple needs an absolute return URL")
             return
         }
         val componentActivity = activity as? ComponentActivity
         if (componentActivity == null) {
-            Log.e("Auth", "Sign in with Apple requires a ComponentActivity")
+            fail("Sign in with Apple requires a ComponentActivity")
             return
         }
-        val generation = synchronized(lock) {
-            requestGeneration += 1
-            pendingResult = null
-            awaiting = true
-            requestGeneration
-        }
+        val generation = begin()
 
         componentActivity.runOnUiThread {
             BrowserReturn(componentActivity, expected, generation).launch(start)
@@ -149,6 +139,7 @@ class AuthPlugin(private val activity: Activity) {
     ) : DefaultLifecycleObserver, Consumer<Intent> {
         private var left = false
         private var returned: String? = null
+        private var error: String? = null
 
         fun launch(start: Uri) {
             owner.addOnNewIntentListener(this)
@@ -156,7 +147,7 @@ class AuthPlugin(private val activity: Activity) {
             try {
                 CustomTabsIntent.Builder().setShowTitle(true).build().launchUrl(owner, start)
             } catch (e: ActivityNotFoundException) {
-                Log.e("Auth", "No browser can open Sign in with Apple")
+                error = "No browser can open Sign in with Apple"
                 finish()
             }
         }
@@ -189,13 +180,37 @@ class AuthPlugin(private val activity: Activity) {
         private fun finish() {
             owner.removeOnNewIntentListener(this)
             owner.lifecycle.removeObserver(this)
-            synchronized(lock) {
-                if (generation == requestGeneration) {
-                    pendingResult = returned
-                    awaiting = false
-                }
+            settle(generation, returned, error)
+        }
+    }
+
+    /** Claim the polling slot for a new attempt, superseding any open one. */
+    private fun begin(): Long = synchronized(lock) {
+        requestGeneration += 1
+        pendingResult = null
+        pendingError = null
+        awaiting = true
+        requestGeneration
+    }
+
+    /**
+     * End an attempt. If another one started while this was open, that one
+     * owns the polling slot and this outcome is stale.
+     */
+    private fun settle(generation: Long, result: String?, error: String?) {
+        if (error != null) Log.e("Auth", error)
+        synchronized(lock) {
+            if (generation == requestGeneration) {
+                pendingResult = result
+                pendingError = error
+                awaiting = false
             }
         }
+    }
+
+    /** An attempt that could not start: it still answers, as a failure. */
+    private fun fail(message: String) {
+        settle(begin(), null, message)
     }
 
     fun getPendingResult(): String? = synchronized(lock) {
@@ -204,14 +219,22 @@ class AuthPlugin(private val activity: Activity) {
         taken
     }
 
+    fun getPendingError(): String? = synchronized(lock) {
+        val e = pendingError
+        pendingError = null
+        e
+    }
+
     fun getAuthState(): String =
         synchronized(lock) { if (awaiting) STATE_AWAITING else STATE_IDLE }
+
+    private class GoogleOutcome(val token: String?, val error: String?)
 
     private suspend fun startGoogleAuthAsync(
         activity: ComponentActivity,
         serverClientId: String,
         nonce: String?,
-    ): String? {
+    ): GoogleOutcome {
         try {
             val credentialManager = CredentialManager.create(activity)
             val builder = GetGoogleIdOption.Builder()
@@ -229,16 +252,22 @@ class AuthPlugin(private val activity: Activity) {
                 context = activity,
             )
             val googleIdTokenCredential = GoogleIdTokenCredential.createFrom(result.credential.data)
-            return googleIdTokenCredential.idToken
+            return GoogleOutcome(googleIdTokenCredential.idToken, null)
+        } catch (e: GetCredentialCancellationException) {
+            // The user dismissed the sheet: a choice, not a failure.
+            return GoogleOutcome(null, null)
+        } catch (e: CancellationException) {
+            // The Activity went away under the sheet; nobody is waiting on it.
+            return GoogleOutcome(null, null)
         } catch (e: GetCredentialException) {
-            Log.e("Auth", "GetCredentialException: ${e.type}")
-            return null
+            return GoogleOutcome(null, "Google sign-in failed: ${describe(e)} (${e.type})")
         } catch (e: Exception) {
-            Log.e("Auth", "Unexpected error: ${e.message}")
-            return null
+            return GoogleOutcome(null, "Google sign-in failed: ${describe(e)}")
         }
     }
 
+    private fun describe(e: Exception): String =
+        e.message?.let { "${e.javaClass.simpleName}: $it" } ?: e.javaClass.simpleName
 }
 
 /**
