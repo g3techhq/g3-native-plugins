@@ -8,19 +8,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- `updater`: `Updater::start_page_check()` looks for a hosted app's page at
-  launch without any update UI. `UpdaterConfig::pages_only()` gives a store
-  build page updates without ever offering the app itself, and
-  `page_variant()` picks the page built for its distribution
-  (`pages["android-google_play"]`).
-
-- `updater` with `hosted-host`: over-the-air pages. After each check, a
-  hosted app's host looks for a page for its platform under `pages` in the
-  release (`{version, abi, host_min, url, signature}`). It installs one that
-  this host can run, verified with the same key as the app's builds, through
-  `dioxus::hosted::pages`, and serves it from the next launch without asking.
-  The app's own update is unchanged.
-
 - `safe-area` in a hosted page: `start` and `set_bars_hidden` run on the
   host, so the page gets the `--g3-safe-area-*` insets and can hide the
   system bars as a native build does.

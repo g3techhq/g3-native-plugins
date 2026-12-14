@@ -40,19 +40,6 @@ mod release;
 #[cfg(any(target_os = "ios", test))]
 mod ios_link;
 
-// A hosted app's host also takes new pages over the air.
-#[cfg(all(
-    feature = "hosted-host",
-    any(
-        target_os = "android",
-        target_os = "ios",
-        windows,
-        target_os = "macos",
-        target_os = "linux"
-    )
-))]
-mod page;
-
 #[cfg(target_os = "android")]
 #[path = "android.rs"]
 mod platform;
@@ -101,16 +88,6 @@ pub struct UpdaterConfig {
     pub headers: Vec<(String, String)>,
     /// How long a request may wait for the server before it is abandoned.
     pub timeout_ms: u32,
-    /// Take only a hosted app's pages, never the app itself: for a store
-    /// build, whose store installs the app. A check then always reports
-    /// [`UpdaterState::UpToDate`], [`Updater::current_version`] is `None` so
-    /// no update UI shows, and the page check still runs.
-    pub pages_only: bool,
-    /// The variant of this platform's page to take: the release's
-    /// `pages["<target>-<variant>"]` instead of `pages["<target>"]`. A page is
-    /// built for one distribution (its backend, its store policies), so a
-    /// store build names its store (`google_play`, `app_store`).
-    pub page_variant: Option<String>,
 }
 
 impl UpdaterConfig {
@@ -123,8 +100,6 @@ impl UpdaterConfig {
             current_version: current_version.into(),
             headers: Vec::new(),
             timeout_ms: 30_000,
-            pages_only: false,
-            page_variant: None,
         }
     }
 
@@ -143,18 +118,6 @@ impl UpdaterConfig {
     /// Change the request timeout from its default of 30 seconds.
     pub fn timeout_ms(mut self, timeout_ms: u32) -> Self {
         self.timeout_ms = timeout_ms;
-        self
-    }
-
-    /// Take only a hosted app's pages (see [`UpdaterConfig::pages_only`]).
-    pub fn pages_only(mut self) -> Self {
-        self.pages_only = true;
-        self
-    }
-
-    /// Take the `<target>-<variant>` page (see [`UpdaterConfig::page_variant`]).
-    pub fn page_variant(mut self, variant: impl Into<String>) -> Self {
-        self.page_variant = Some(variant.into());
         self
     }
 }
@@ -326,7 +289,6 @@ impl Updater {
             shared
                 .config
                 .as_ref()
-                .filter(|config| !config.pages_only)
                 .map(|config| config.current_version.clone())
         })
     }
@@ -337,9 +299,6 @@ impl Updater {
         let config = Self::begin(UpdaterState::Checking, "start_check")?;
         Self::spawn(move || {
             let outcome = (|| {
-                if config.pages_only {
-                    return Ok(None);
-                }
                 let native = platform::Native::new()?;
                 let found = engine::check(
                     &config,
@@ -370,35 +329,7 @@ impl Updater {
                     Err(error) => shared.state = UpdaterState::Failed(error),
                 }
             });
-            // Then a hosted app's page, after the answer above is out: it
-            // installs for the next launch and asks nothing of the user.
-            #[cfg(feature = "hosted-host")]
-            page::refresh_and_report(&config);
         })
-    }
-
-    /// Look for a newer page for a hosted app now, without checking for the
-    /// app itself or changing [`state`](Updater::state): call it once at
-    /// launch, after [`configure`](Updater::configure), so pages arrive
-    /// whether or not any update UI runs (a store build has none). A page it
-    /// installs is served from the next launch. Does nothing in a build that
-    /// is not a hosted app's host.
-    pub fn start_page_check(&mut self) -> Result<(), String> {
-        let config = shared::with(|shared| shared.config.clone())
-            .ok_or("Call Updater::configure before start_page_check")?;
-        #[cfg(feature = "hosted-host")]
-        {
-            std::thread::Builder::new()
-                .name("g3-page-updater".to_string())
-                .spawn(move || page::refresh_and_report(&config))
-                .map(|_| ())
-                .map_err(|error| format!("Failed to start the page updater: {error}"))
-        }
-        #[cfg(not(feature = "hosted-host"))]
-        {
-            let _ = config;
-            Ok(())
-        }
     }
 
     /// Download and verify the release the last check found. Returns at once;
@@ -565,11 +496,6 @@ impl Updater {
             .and_then(|version| version.as_str().map(str::to_owned));
         #[cfg(not(all(feature = "hosted-page", target_arch = "wasm32")))]
         None
-    }
-
-    /// No-op: a page's host checks for pages itself.
-    pub fn start_page_check(&mut self) -> Result<(), String> {
-        Ok(())
     }
 
     /// No-op in a browser: the state stays [`UpdaterState::Idle`].

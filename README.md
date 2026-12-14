@@ -1119,35 +1119,11 @@ work.
 
 ### Over-the-air pages (hosted apps)
 
-With `hosted-host`, a hosted app's host also updates its page: the web build
-it serves in the WebView, without a new app. After every check it reads
-`pages` in the release, one entry per platform (`android`, `ios`, `windows`,
-`darwin`, `linux`):
-
-```json
-"pages": {
-  "android": {
-    "version": "0.1.16", "abi": 1, "host_min": "0.1.15",
-    "url": "https://.../app-0.1.16-page-android.zip",
-    "signature": "untrusted comment: ..."
-  }
-}
-```
-
-It installs a page whose `abi` is `dioxus::hosted::pages::ABI`, whose
-`host_min` the app's version meets, and which is newer than both the app and
-the page it already has. The page is a zip of the web build, signed with the
-release key and checked before it is unpacked. `dioxus::hosted::pages` serves
-it from the next launch, and drops it if the page never reports its first
-render. g3techhq/releases' `publish-local.mjs --page` writes these entries.
-
-Call `Updater::start_page_check()` once at launch, after `configure`, so pages
-arrive whether or not any update UI runs. A store build, whose store installs
-the app, configures with `.pages_only()`: no app update is ever offered, and
-`current_version()` is `None`, so no update UI shows. It also names its
-distribution with `.page_variant("google_play")` (or `"app_store"`), because a
-page is built for one distribution. It then takes `pages["android-google_play"]`
-and never a direct build's `pages["android"]`.
+A hosted app's page (the web build its host serves) updates over the air
+through the Dioxus fork's hosted mode, not this updater: turn it on with
+`dioxus::hosted::pages::configure` (see `dioxus::hosted::pages`). It reads
+`pages` from a manifest, so the same release feed can serve both: the
+updater ignores `pages`, and the host ignores `platforms`.
 
 ## License
 
