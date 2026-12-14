@@ -52,6 +52,9 @@ let plugins: [Plugin] = [
 
 let productPrefix = "G3NativePlugins"
 
+/// Sources every build holds, whichever plugins it selects.
+let commonSources = ["RustNotify.swift"]
+
 /// The product named by the directory `dx` copied this package into, and the
 /// plugins it holds (with those they require), or nil when `dx` did not copy it.
 func selectedPlugins() -> (product: String, plugins: [Plugin])? {
@@ -112,7 +115,7 @@ if let (product, selected) = selectedPlugins() {
         name: "DioxusNativePlugins",
         path: "Sources",
         exclude: plugins.flatMap(\.sources).filter { !selected.flatMap(\.sources).contains($0) },
-        sources: selected.flatMap(\.sources),
+        sources: commonSources + selected.flatMap(\.sources),
         linkerSettings: linkerSettings(for: selected)
     )
 } else {

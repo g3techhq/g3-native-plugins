@@ -20,7 +20,8 @@ thread_local! {
 struct State {
     values: Map<String, Value>,
     links: VecDeque<String>,
-    auth_results: VecDeque<Result<String, String>>,
+    /// Each sign-in's answer: a credential, `None` for a cancel, or the error.
+    auth_results: VecDeque<Result<Option<String>, String>>,
     events: Option<web_sys::EventSource>,
 }
 
@@ -77,19 +78,9 @@ pub(crate) fn take_link() -> Option<String> {
     not(feature = "auth"),
     expect(dead_code, reason = "only the auth plugin takes them")
 )]
-pub(crate) fn take_auth_result() -> Option<Result<String, String>> {
+pub(crate) fn take_auth_result() -> Option<Result<Option<String>, String>> {
     connect();
     STATE.with(|state| state.borrow_mut().auth_results.pop_front())
-}
-
-/// Whether a sign-in result is waiting for the page.
-#[cfg_attr(
-    not(feature = "auth"),
-    expect(dead_code, reason = "only the auth plugin takes them")
-)]
-pub(crate) fn has_auth_result() -> bool {
-    connect();
-    STATE.with(|state| !state.borrow().auth_results.is_empty())
 }
 
 /// Asks the host to run `plugin`'s `method` with `args`, without waiting.
@@ -131,22 +122,37 @@ fn connect() {
             let Ok(message) = serde_json::from_str::<Value>(&data) else {
                 return;
             };
+            // What to wake once the state is updated (`docs/callbacks.md`):
+            // after the borrow, since a woken task may read the state at once.
+            let mut wakes: Vec<(String, String)> = Vec::new();
             STATE.with(|state| {
                 let mut state = state.borrow_mut();
                 if let Some(values) = message.get("values").and_then(Value::as_object) {
                     for (key, value) in values {
+                        let changed = state.values.get(key) != Some(value);
                         state.values.insert(key.clone(), value.clone());
+                        // `updater.state` wakes ("updater", "state").
+                        if changed && let Some((plugin, name)) = key.split_once('.') {
+                            wakes.push((plugin.to_string(), name.to_string()));
+                        }
                     }
                 }
-                if let Some(results) = message.get("auth").and_then(Value::as_array) {
+                if let Some(results) = message.get("auth").and_then(Value::as_array)
+                    && !results.is_empty()
+                {
+                    wakes.push(("auth".into(), "result".into()));
                     state
                         .auth_results
                         .extend(results.iter().filter_map(|result| match result {
-                            Value::String(credential) => Some(Ok(credential.clone())),
+                            Value::String(credential) => Some(Ok(Some(credential.clone()))),
+                            Value::Null => Some(Ok(None)),
                             _ => Some(Err(result.get("error")?.as_str()?.to_owned())),
                         }));
                 }
-                if let Some(links) = message.get("links").and_then(Value::as_array) {
+                if let Some(links) = message.get("links").and_then(Value::as_array)
+                    && !links.is_empty()
+                {
+                    wakes.push(("deep_links".into(), "link".into()));
                     state.links.extend(
                         links
                             .iter()
@@ -154,6 +160,9 @@ fn connect() {
                     );
                 }
             });
+            for (plugin, kind) in wakes {
+                crate::notify::wake(&plugin, &kind);
+            }
         });
     source.set_onmessage(Some(on_message.as_ref().unchecked_ref()));
     // Lives as long as the page, like the stream it listens to.

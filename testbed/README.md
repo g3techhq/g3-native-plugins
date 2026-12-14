@@ -41,16 +41,27 @@ A healthy run looks like:
 
 ```text
 G3TESTBED run start self-test beginning
-G3TESTBED storage ok "set, get, keys, remove all agreed"
-G3TESTBED deep-links.prepare ok ()
+G3TESTBED storage ok wrote, read, listed and deleted through the Keystore
+G3TESTBED deep-links ok accepted
 G3TESTBED geolocation.permissions ok PermissionStatus { location: Prompt, ... }
 G3TESTBED camera-microphone.permissions ok CapturePermissions { camera: Prompt, ... }
-G3TESTBED media.prepare ok ()
-G3TESTBED in-app-purchases.prepare ok ()
-G3TESTBED back-button.prepare ok ()
-G3TESTBED run ready self-test done, polling for async results
-G3TESTBED in-app-purchases.entitlements ok []
+G3TESTBED media ok accepted
+G3TESTBED in-app-purchases ok accepted
+G3TESTBED back-button ok accepted
+G3TESTBED notifications.permissions ok Prompt
+G3TESTBED updater ok configured for 0.1.0
+G3TESTBED clipboard.effect ok accepted
+G3TESTBED external-url.effect ok accepted
+G3TESTBED run ready self-test done, listening for async results
+G3TESTBED in-app-purchases.entitlements ok store reached, nothing owned
 ```
+
+Nothing polls. After `run ready`, one task per stream waits on the plugin's
+`next_…()` (deep links, notification events, push events, entitlement
+batches) or on the updater's `state_changed`, and logs each item as it
+arrives. A button that starts a request (a permission prompt, a position fix,
+products, a purchase, sign-in, push registration) awaits that request and logs
+its answer itself, after a `...` line while it waits.
 
 `storage ok` is the one line that proves a whole plugin end to end on its own:
 it writes through the Keystore, reads back, lists, and deletes, and complains if
@@ -66,7 +77,7 @@ xcrun simctl openurl booted "g3testbed://open/hello"
 ```
 
 The simulator can exercise the permission states, media preparation, StoreKit
-connection, auth polling, clipboard calls, external URL preparation, and the
+connection, clipboard calls, external URL preparation, and the
 back-swipe bridge. Checks that open system UI still need confirmation by eye.
 
 The storage round trip intentionally requires a provisioned build. Dioxus

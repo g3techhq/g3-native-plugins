@@ -8,8 +8,8 @@ use crate::report::Reporter;
 use crate::status::{Check, Status};
 use dioxus::prelude::*;
 use g3_native_plugins::{
-    Action as NotificationAction, ActionType, NativePlugins, Notification, PositionOptions,
-    Schedule,
+    Action as NotificationAction, ActionType, NativePlugins, Notification, Notifications,
+    PositionOptions, Product, Schedule,
 };
 
 /// A titled card with a one-line explanation of what the plugin is for.
@@ -34,6 +34,28 @@ fn Action(label: String, onclick: EventHandler<MouseEvent>) -> Element {
     }
 }
 
+/// Products as the card shows them: id and the store's own price string.
+fn describe_products(products: Vec<Product>) -> String {
+    if products.is_empty() {
+        return "store returned no matching products".to_string();
+    }
+    products
+        .iter()
+        .map(|product| format!("{} {}", product.id, product.display_price))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// What the user owns, by product id. Shared with the entitlement stream in
+/// `main`, so a restore, a purchase and a background update read alike.
+pub fn describe_owned<'a>(product_ids: impl Iterator<Item = &'a str>) -> String {
+    let owned = product_ids.collect::<Vec<_>>();
+    if owned.is_empty() {
+        return "store reached, nothing owned".to_string();
+    }
+    owned.join(", ")
+}
+
 #[component]
 pub fn StorageCard() -> Element {
     let plugins = use_context::<NativePlugins>();
@@ -47,22 +69,19 @@ pub fn StorageCard() -> Element {
             Check { area: "storage.clear", label: "Clear" }
             div { class: "row",
                 Action { label: "Write and read", onclick: move |_| {
-                    let mut plugins = plugins;
+                    let storage = plugins.storage;
                     let result = (|| -> Result<String, String> {
-                        let mut storage = plugins.storage.write();
                         storage.set("manual", "hello from the test bed")?;
                         Ok(format!("{:?}", storage.get("manual")?))
                     })();
                     reporter.result("storage.manual", result);
                 } }
                 Action { label: "List keys", onclick: move |_| {
-                    let mut plugins = plugins;
-                    let result = plugins.storage.write().keys();
+                    let result = plugins.storage.keys();
                     reporter.result("storage.keys", result);
                 } }
                 Action { label: "Clear", onclick: move |_| {
-                    let mut plugins = plugins;
-                    let result = plugins.storage.write().clear();
+                    let result = plugins.storage.clear();
                     reporter.result("storage.clear", result);
                 } }
             }
@@ -82,14 +101,12 @@ pub fn BackButtonCard() -> Element {
             Check { area: "back-button.event", label: "Back reached the page" }
             div { class: "row",
                 Action { label: "Intercept on", onclick: move |_| {
-                    let mut plugins = plugins;
-                    let result = plugins.back_button.write().set_intercepting(true)
+                    let result = plugins.back_button.set_intercepting(true)
                         .map(|_| "on: back now stays in the app");
                     reporter.result("back-button.intercept", result);
                 } }
                 Action { label: "Intercept off", onclick: move |_| {
-                    let mut plugins = plugins;
-                    let result = plugins.back_button.write().set_intercepting(false)
+                    let result = plugins.back_button.set_intercepting(false)
                         .map(|_| "off: back now leaves the app");
                     reporter.result("back-button.intercept", result);
                 } }
@@ -123,23 +140,35 @@ pub fn GeolocationCard() -> Element {
             Check { area: "geolocation.position", label: "Position" }
             div { class: "row",
                 Action { label: "Request permission", onclick: move |_| {
-                    let mut plugins = plugins;
-                    let result = plugins.geolocation.write().request_permissions()
-                        .map(|_| "prompt shown; poll the check below");
-                    reporter.result("geolocation.request", result);
+                    let geolocation = plugins.geolocation;
+                    reporter.waiting("geolocation.request", "prompt shown");
+                    spawn(async move {
+                        let result = geolocation.request_permissions().await;
+                        reporter.result("geolocation.request", result);
+                    });
                 } }
                 Action { label: "Check permission", onclick: move |_| {
-                    let mut plugins = plugins;
-                    let result = plugins.geolocation.write().check_permissions();
+                    let result = plugins.geolocation.check_permissions();
                     reporter.result("geolocation.permissions", result);
                 } }
                 Action { label: "Get position", onclick: move |_| {
-                    let mut plugins = plugins;
-                    match plugins.geolocation.write()
-                        .start_position_request(PositionOptions::default()) {
-                        Ok(()) => reporter.waiting("geolocation.position", "looking for a fix"),
-                        Err(error) => reporter.result::<()>("geolocation.position", Err(error)),
-                    }
+                    let geolocation = plugins.geolocation;
+                    reporter.waiting("geolocation.position", "looking for a fix");
+                    spawn(async move {
+                        match geolocation.current_position(PositionOptions::default()).await {
+                            Ok(position) => reporter.record(
+                                "geolocation.position",
+                                Status::Pass,
+                                format!(
+                                    "{:.5}, {:.5}  ±{:.0}m",
+                                    position.coords.latitude,
+                                    position.coords.longitude,
+                                    position.coords.accuracy
+                                ),
+                            ),
+                            Err(error) => reporter.record("geolocation.position", Status::Fail, error),
+                        }
+                    });
                 } }
             }
             p { class: "hint", "On an emulator: adb emu geo fix -122.084 37.4220" }
@@ -221,25 +250,27 @@ pub fn CaptureCard() -> Element {
 
             div { class: "row",
                 Action { label: "Check", onclick: move |_| {
-                    let mut plugins = plugins;
-                    let result = plugins.camera_microphone.write().check_permissions();
+                    let result = plugins.camera_microphone.check_permissions();
                     reporter.result("camera-microphone.permissions", result);
                 } }
                 Action { label: "Request camera", onclick: move |_| {
-                    let mut plugins = plugins;
-                    let result = plugins.camera_microphone.write().request_camera()
-                        .map(|_| "prompt shown");
-                    reporter.result("camera-microphone.request", result);
+                    let camera_microphone = plugins.camera_microphone;
+                    reporter.waiting("camera-microphone.request", "prompt shown");
+                    spawn(async move {
+                        let result = camera_microphone.request_camera().await;
+                        reporter.result("camera-microphone.request", result);
+                    });
                 } }
                 Action { label: "Request mic", onclick: move |_| {
-                    let mut plugins = plugins;
-                    let result = plugins.camera_microphone.write().request_microphone()
-                        .map(|_| "prompt shown");
-                    reporter.result("camera-microphone.request", result);
+                    let camera_microphone = plugins.camera_microphone;
+                    reporter.waiting("camera-microphone.request", "prompt shown");
+                    spawn(async move {
+                        let result = camera_microphone.request_microphone().await;
+                        reporter.result("camera-microphone.request", result);
+                    });
                 } }
                 Action { label: "Open settings", onclick: move |_| {
-                    let mut plugins = plugins;
-                    let result = plugins.camera_microphone.write().open_settings()
+                    let result = plugins.camera_microphone.open_settings()
                         .map(|_| "left the app for Settings");
                     reporter.result("camera-microphone.settings", result);
                 } }
@@ -282,18 +313,24 @@ pub fn ClipboardCard() -> Element {
             Check { area: "clipboard.share", label: "Share sheet" }
             div { class: "row",
                 Action { label: "Copy text", onclick: move |_| {
-                    let mut plugins = plugins;
-                    let result = plugins.clipboard.write()
-                        .copy_to_clipboard("g3-testbed-clipboard".to_string())
-                        .map(|_| "copied g3-testbed-clipboard to the system clipboard");
-                    reporter.result("clipboard.copy", result);
+                    let clipboard = plugins.clipboard;
+                    spawn(async move {
+                        let result = clipboard
+                            .copy_to_clipboard("g3-testbed-clipboard".to_string())
+                            .await
+                            .map(|_| "copied g3-testbed-clipboard to the system clipboard");
+                        reporter.result("clipboard.copy", result);
+                    });
                 } }
                 Action { label: "Share sheet", onclick: move |_| {
-                    let mut plugins = plugins;
-                    let result = plugins.clipboard.write()
-                        .share("g3-testbed-share".to_string())
-                        .map(|_| "chooser opened");
-                    reporter.result("clipboard.share", result);
+                    let clipboard = plugins.clipboard;
+                    spawn(async move {
+                        let result = clipboard
+                            .share("g3-testbed-share".to_string())
+                            .await
+                            .map(|_| "chooser opened");
+                        reporter.result("clipboard.share", result);
+                    });
                 } }
             }
         }
@@ -312,28 +349,24 @@ pub fn MediaCard() -> Element {
             Check { area: "media.orientation", label: "Orientation" }
             div { class: "row",
                 Action { label: "Playback on", onclick: move |_| {
-                    let mut plugins = plugins;
-                    let result = plugins.media.write()
+                    let result = plugins.media
                         .set_playback_active(true, "Testbed track")
                         .map(|_| "service started, check the notification");
                     reporter.result("media.playback", result);
                 } }
                 Action { label: "Playback off", onclick: move |_| {
-                    let mut plugins = plugins;
-                    let result = plugins.media.write()
+                    let result = plugins.media
                         .set_playback_active(false, "")
                         .map(|_| "service stopped");
                     reporter.result("media.playback", result);
                 } }
                 Action { label: "Landscape", onclick: move |_| {
-                    let mut plugins = plugins;
-                    let result = plugins.media.write().set_orientation("landscape")
+                    let result = plugins.media.set_orientation("landscape")
                         .map(|_| "locked to landscape");
                     reporter.result("media.orientation", result);
                 } }
                 Action { label: "Unlock", onclick: move |_| {
-                    let mut plugins = plugins;
-                    let result = plugins.media.write().set_orientation("unspecified")
+                    let result = plugins.media.set_orientation("unspecified")
                         .map(|_| "orientation unlocked");
                     reporter.result("media.orientation", result);
                 } }
@@ -352,8 +385,7 @@ pub fn ExternalUrlCard() -> Element {
             Check { area: "external-url", label: "Open in browser" }
             div { class: "row",
                 Action { label: "Open example.com", onclick: move |_| {
-                    let mut plugins = plugins;
-                    let result = plugins.external_url.write().open("https://example.com")
+                    let result = plugins.external_url.open("https://example.com")
                         .map(|_| "browser opened; come back with the back gesture");
                     reporter.result("external-url", result);
                 } }
@@ -392,35 +424,43 @@ pub fn PurchasesCard() -> Element {
             Check { area: "in-app-purchases.entitlements", label: "Owned" }
             div { class: "row",
                 Action { label: "Load products", onclick: move |_| {
-                    let mut plugins = plugins;
-                    match plugins.in_app_purchases.write()
-                        .start_products_request(&["testbed.subscription".to_string()]) {
-                        Ok(()) => reporter.waiting("in-app-purchases.products", "asking the store"),
-                        Err(error) => {
-                            reporter.result::<()>("in-app-purchases.products", Err(error))
-                        }
-                    }
+                    let in_app_purchases = plugins.in_app_purchases;
+                    reporter.waiting("in-app-purchases.products", "asking the store");
+                    spawn(async move {
+                        let products = in_app_purchases
+                            .products(&["testbed.subscription".to_string()])
+                            .await;
+                        reporter.text("in-app-purchases.products", products.map(describe_products));
+                    });
                 } }
                 Action { label: "Restore", onclick: move |_| {
-                    let mut plugins = plugins;
-                    match plugins.in_app_purchases.write().start_restore() {
-                        Ok(()) => {
-                            reporter.waiting("in-app-purchases.entitlements", "re-reading the store")
-                        }
-                        Err(error) => {
-                            reporter.result::<()>("in-app-purchases.entitlements", Err(error))
-                        }
-                    }
+                    let in_app_purchases = plugins.in_app_purchases;
+                    reporter.waiting("in-app-purchases.entitlements", "re-reading the store");
+                    spawn(async move {
+                        let owned = in_app_purchases.restore().await.map(|owned| {
+                            describe_owned(owned.iter().map(|item| item.product_id.as_str()))
+                        });
+                        reporter.text("in-app-purchases.entitlements", owned);
+                    });
                 } }
                 Action { label: "Buy subscription", onclick: move |_| {
-                    let mut plugins = plugins;
-                    match plugins.in_app_purchases.write()
-                        .start_purchase_for_account("testbed.subscription", None, "b91f6307-5cbe-4145-9042-45acdb7c2544") {
-                        Ok(()) => reporter.waiting("in-app-purchases.entitlements", "checkout"),
-                        Err(error) => {
-                            reporter.result::<()>("in-app-purchases.entitlements", Err(error))
-                        }
-                    }
+                    let in_app_purchases = plugins.in_app_purchases;
+                    reporter.waiting("in-app-purchases.entitlements", "checkout");
+                    spawn(async move {
+                        let owned = in_app_purchases
+                            .purchase_for_account(
+                                "testbed.subscription",
+                                None,
+                                "b91f6307-5cbe-4145-9042-45acdb7c2544",
+                            )
+                            .await
+                            .map(|owned| {
+                                describe_owned(
+                                    owned.iter().map(|item| item.entitlement.product_id.as_str()),
+                                )
+                            });
+                        reporter.text("in-app-purchases.entitlements", owned);
+                    });
                 } }
             }
             p { class: "hint", "Needs products in the store console and a licensed tester" }
@@ -450,48 +490,29 @@ pub fn AuthCard() -> Element {
             Check { area: "auth", label: "Sign-in" }
             div { class: "row",
                 Action { label: "Start sign-in", onclick: move |_| {
-                    let mut plugins = plugins;
-
-                    #[cfg(target_os = "android")]
-                    let started = plugins.auth.write()
-                        .start_google_auth(GOOGLE_SERVER_CLIENT_ID);
-
-                    #[cfg(any(target_os = "ios", target_os = "macos"))]
-                    let started = plugins.auth.write().start_apple_auth("test-state", "test-nonce");
-                    if let Err(error) = started {
-                        reporter.record("auth", Status::Fail, error);
-                        return;
-                    }
+                    let auth = plugins.auth;
                     reporter.waiting("auth", "native account UI opened");
                     spawn(async move {
-                        // Apple dispatches the start to its main queue, so give
-                        // it one turn before observing the awaiting flag.
-                        crate::sleep_ms(100).await;
-                        loop {
-                            match plugins.auth.write().poll_auth_result() {
-                                Ok(Some(credential)) => {
-                                    reporter.record(
-                                        "auth",
-                                        Status::Pass,
-                                        format!("credential received ({} bytes)", credential.len()),
-                                    );
-                                    break;
-                                }
-                                Err(error) => {
-                                    reporter.record("auth", Status::Fail, error);
-                                    break;
-                                }
-                                Ok(None) => {}
-                            }
-                            if !plugins.auth.write().is_auth_awaiting() {
-                                reporter.record(
-                                    "auth",
-                                    Status::Fail,
-                                    "sign-in ended without a credential",
-                                );
-                                break;
-                            }
-                            crate::sleep_ms(200).await;
+                        #[cfg(target_os = "android")]
+                        let signed_in = auth.sign_in_with_google(GOOGLE_SERVER_CLIENT_ID).await;
+
+                        // Everywhere else Apple's sheet is the one to try; where
+                        // there is none, the error says so.
+                        #[cfg(not(target_os = "android"))]
+                        let signed_in = auth.sign_in_with_apple("test-state", "test-nonce").await;
+
+                        match signed_in {
+                            Ok(Some(credential)) => reporter.record(
+                                "auth",
+                                Status::Pass,
+                                format!("credential received ({} bytes)", credential.len()),
+                            ),
+                            Ok(None) => reporter.record(
+                                "auth",
+                                Status::Fail,
+                                "sign-in ended without a credential",
+                            ),
+                            Err(error) => reporter.record("auth", Status::Fail, error),
                         }
                     });
                 } }
@@ -515,61 +536,78 @@ pub fn NotificationsCard() -> Element {
             Check { area: "notifications.event", label: "Tap or delivery came back" }
             div { class: "row",
                 Action { label: "Request permission", onclick: move |_| {
-                    let mut plugins = plugins;
-                    let result = plugins.notifications.write().request_permissions()
-                        .map(|_| "prompt raised; check again after answering");
-                    reporter.result("notifications.permissions", result);
+                    let notifications = plugins.notifications;
+                    reporter.waiting("notifications.permissions", "prompt raised");
+                    spawn(async move {
+                        let result = notifications.request_permissions().await;
+                        reporter.result("notifications.permissions", result);
+                    });
                 } }
                 Action { label: "Check permission", onclick: move |_| {
-                    let mut plugins = plugins;
-                    let result = plugins.notifications.write().check_permissions();
-                    reporter.result("notifications.permissions", result);
+                    let notifications = plugins.notifications;
+                    spawn(async move {
+                        let result = notifications.check_permissions().await;
+                        reporter.result("notifications.permissions", result);
+                    });
                 } }
                 Action { label: "Show now", onclick: move |_| {
-                    let mut plugins = plugins;
-                    let result = plugins.notifications.write()
-                        .show(&Notification::new(1, "Test bed").body("Shown immediately"))
-                        .map(|_| "shown; tap it to see the event");
-                    reporter.result("notifications.show", result);
+                    let notifications = plugins.notifications;
+                    spawn(async move {
+                        let result = notifications
+                            .show(&Notification::new(1, "Test bed").body("Shown immediately"))
+                            .await
+                            .map(|_| "shown; tap it to see the event");
+                        reporter.result("notifications.show", result);
+                    });
                 } }
                 Action { label: "In 10 seconds, with buttons", onclick: move |_| {
-                    let mut plugins = plugins;
-                    let result = (|| -> Result<&str, String> {
-                        let mut notifications = plugins.notifications.write();
-                        notifications.register_action_types(&[ActionType {
-                            id: "testbed".to_string(),
-                            actions: vec![
-                                NotificationAction {
-                                    id: "ok".to_string(),
-                                    title: "OK".to_string(),
-                                    ..NotificationAction::default()
-                                },
-                                NotificationAction {
-                                    id: "reply".to_string(),
-                                    title: "Reply".to_string(),
-                                    input: true,
-                                    ..NotificationAction::default()
-                                },
-                            ],
-                        }])?;
-                        let now_ms = std::time::SystemTime::now()
-                            .duration_since(std::time::UNIX_EPOCH)
-                            .map(|elapsed| elapsed.as_millis() as i64)
-                            .unwrap_or_default();
-                        notifications.show(
-                            &Notification::new(2, "Test bed")
-                                .body("Scheduled ten seconds ago")
-                                .action_type("testbed")
-                                .extra("from", "testbed")
-                                .schedule(Schedule::At { at_ms: now_ms + 10_000, allow_while_idle: false }),
-                        )?;
-                        Ok("scheduled; background the app to see it arrive")
-                    })();
-                    reporter.result("notifications.show", result);
+                    let notifications = plugins.notifications;
+                    spawn(async move {
+                        let result = schedule_with_buttons(notifications).await;
+                        reporter.result("notifications.show", result);
+                    });
                 } }
             }
         }
     }
+}
+
+/// Register the two-button action type, then schedule a notification that
+/// uses it ten seconds from now.
+async fn schedule_with_buttons(notifications: Notifications) -> Result<&'static str, String> {
+    notifications.register_action_types(&[ActionType {
+        id: "testbed".to_string(),
+        actions: vec![
+            NotificationAction {
+                id: "ok".to_string(),
+                title: "OK".to_string(),
+                ..NotificationAction::default()
+            },
+            NotificationAction {
+                id: "reply".to_string(),
+                title: "Reply".to_string(),
+                input: true,
+                ..NotificationAction::default()
+            },
+        ],
+    }])?;
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as i64)
+        .unwrap_or_default();
+    notifications
+        .show(
+            &Notification::new(2, "Test bed")
+                .body("Scheduled ten seconds ago")
+                .action_type("testbed")
+                .extra("from", "testbed")
+                .schedule(Schedule::At {
+                    at_ms: now_ms + 10_000,
+                    allow_while_idle: false,
+                }),
+        )
+        .await?;
+    Ok("scheduled; background the app to see it arrive")
 }
 
 #[component]
@@ -583,13 +621,21 @@ pub fn PushCard() -> Element {
             Check { area: "push.event", label: "Push received or opened" }
             div { class: "row",
                 Action { label: "Register", onclick: move |_| {
-                    let mut plugins = plugins;
-                    // No Firebase project behind the test bed, so Android
-                    // reports that plainly; iOS needs the aps-environment
-                    // entitlement, and says so through the token check.
-                    let result = plugins.push_notifications.write().register(None)
-                        .map(|_| "registering; the token arrives as an event");
-                    reporter.result("push.token", result);
+                    let push_notifications = plugins.push_notifications;
+                    reporter.waiting("push.token", "registering");
+                    spawn(async move {
+                        // No Firebase project behind the test bed, so Android
+                        // reports that plainly; iOS needs the aps-environment
+                        // entitlement, and says so through the token check.
+                        match push_notifications.register(None).await {
+                            Ok(token) => reporter.record(
+                                "push.token",
+                                Status::Pass,
+                                format!("{:?} {}", token.service, token.token),
+                            ),
+                            Err(error) => reporter.record("push.token", Status::Fail, error),
+                        }
+                    });
                 } }
             }
         }
@@ -607,20 +653,17 @@ pub fn UpdaterCard() -> Element {
             Check { area: "updater.check", label: "Update check" }
             div { class: "row",
                 Action { label: "Check", onclick: move |_| {
-                    let mut plugins = plugins;
-                    let result = plugins.updater.write().start_check()
+                    let result = plugins.updater.start_check()
                         .map(|_| "checking");
                     reporter.result("updater.check", result);
                 } }
                 Action { label: "Download", onclick: move |_| {
-                    let mut plugins = plugins;
-                    let result = plugins.updater.write().start_download()
+                    let result = plugins.updater.start_download()
                         .map(|_| "downloading");
                     reporter.result("updater.check", result);
                 } }
                 Action { label: "Install", onclick: move |_| {
-                    let mut plugins = plugins;
-                    let result = plugins.updater.write().install()
+                    let result = plugins.updater.install()
                         .map(|_| "installing");
                     reporter.result("updater.check", result);
                 } }

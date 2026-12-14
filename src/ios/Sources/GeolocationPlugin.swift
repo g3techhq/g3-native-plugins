@@ -61,6 +61,12 @@ public class GeolocationPlugin: NSObject, CLLocationManagerDelegate {
         DispatchQueue.main.async { self.ensureManager() }
     }
 
+    /// Rust hands over the function `RustNotify` calls when a result is stored.
+    @objc
+    public func setNotifyFromRust(_ address: UInt64) {
+        RustNotify.set(address)
+    }
+
     // MARK: - Permissions
 
     @objc
@@ -85,9 +91,16 @@ public class GeolocationPlugin: NSObject, CLLocationManagerDelegate {
     @objc
     public func requestPermissionsFromRust() {
         DispatchQueue.main.async {
-            guard let manager = self.ensureManager() else { return }
+            guard let manager = self.ensureManager() else {
+                RustNotify.send("geolocation", "permissions")
+                return
+            }
             // iOS shows this once per install. After a refusal it does nothing
-            // at all, which is why the Rust side treats denied as final.
+            // at all, and no delegate call follows, so answer at once.
+            guard manager.authorizationStatus == .notDetermined else {
+                RustNotify.send("geolocation", "permissions")
+                return
+            }
             manager.requestWhenInUseAuthorization()
         }
     }
@@ -192,6 +205,11 @@ public class GeolocationPlugin: NSObject, CLLocationManagerDelegate {
 
     public func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         cachedStatus = manager.authorizationStatus
+        // Also called once when the manager is made, before anyone answered:
+        // only an answer is news.
+        if manager.authorizationStatus != .notDetermined {
+            RustNotify.send("geolocation", "permissions")
+        }
         guard pendingHighAccuracy else { return }
         switch cachedStatus {
         case .notDetermined:
@@ -234,6 +252,7 @@ public class GeolocationPlugin: NSObject, CLLocationManagerDelegate {
         }
         lock.unlock()
         if !superseded {
+            RustNotify.send("geolocation", "position")
             cancelInFlight()
         }
     }

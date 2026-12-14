@@ -19,8 +19,9 @@ import java.util.ArrayDeque
  *
  * Links are queued rather than pushed. A link can arrive before the app has
  * rendered anything that could receive it, and unlike a Back press it is a
- * value that must not be dropped, so the Rust side drains the queue when it is
- * ready. Nothing here is thrown away for want of a listener.
+ * value that must not be dropped, so the link waits here and Rust is told it
+ * is queued (`notify`, see the crate's `docs/callbacks.md`); Rust takes it
+ * when it is ready. Nothing here is thrown away for want of a listener.
  *
  * The queue is static: a link belongs to the app, not to whichever instance of
  * this plugin happened to exist when it arrived. That lets the host call
@@ -34,6 +35,7 @@ import java.util.ArrayDeque
  */
 class DeepLinksPlugin(private val activity: Activity) {
     companion object {
+        private const val PLUGIN = "deep_links"
         private val pending = ArrayDeque<String>()
         // The Activity the new-intent listener is on. Android can recreate
         // the Activity while the process lives, and Rust prepares the plugin
@@ -59,6 +61,18 @@ class DeepLinksPlugin(private val activity: Activity) {
                 else -> null
             } ?: return
             synchronized(pending) { pending.addLast(link) }
+            notify("link")
+        }
+
+        /** Bound to Rust by the crate's Android bridge when it loads this class. */
+        @JvmStatic external fun notifyRust(plugin: String, kind: String)
+
+        /** Wake whatever in Rust waits on `kind`; nothing before Rust is loaded. */
+        private fun notify(kind: String) {
+            try {
+                notifyRust(PLUGIN, kind)
+            } catch (_: UnsatisfiedLinkError) {
+            }
         }
 
         private fun take(): String? = synchronized(pending) { pending.pollFirst() }

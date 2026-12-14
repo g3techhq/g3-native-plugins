@@ -17,19 +17,34 @@ import UserNotifications
  *
  * Taps and foreground deliveries come through the notification center
  * delegate shared with the local plugin, which sorts pushes into this
- * plugin's queue.
+ * plugin's queue. Every event queued, and the answer to a registration, is
+ * followed by `RustNotify` (see the crate's `docs/callbacks.md`).
  *
  * Registration needs the Push Notifications capability — an `aps-environment`
  * entitlement from the provisioning profile. Without it APNs refuses, and the
- * refusal arrives as a `registrationFailed` event rather than silence.
+ * refusal is the registration's answer (and a `registrationFailed` event)
+ * rather than silence.
  */
 @objc(PushNotificationsPlugin)
 public class PushNotificationsPlugin: NSObject {
     private static let lock = NSLock()
     private static var token: String?
     private static var hooksInstalled = false
+    /// Whether the registration callbacks are this plugin's. When the app
+    /// delegate already had its own, APNs answers that one and never this
+    /// plugin, so a registration is refused at once rather than left waiting.
+    private static var registrationHooked = false
+    /// The answer to the registration in flight, `{"token": …}` or
+    /// `{"error": …}`, until Rust takes it.
+    private static var registration: String?
     private static var launchObserver: NSObjectProtocol?
     private static var keptDelegate: UIApplicationDelegate?
+
+    /// Rust hands over the function `RustNotify` calls when a result is stored.
+    @objc
+    public func setNotifyFromRust(_ address: UInt64) {
+        RustNotify.set(address)
+    }
 
     @objc
     public func prepareFromRust() {
@@ -55,13 +70,45 @@ public class PushNotificationsPlugin: NSObject {
         ) { _ in installDelegateHooks() }
     }
 
+    /// Ask APNs for the token. The answer arrives on the app delegate, and is
+    /// stored for `takeRegistrationFromRust`.
     @objc
     public func registerFromRust(_ configJson: String) -> String? {
+        // Cleared now, not on the main queue, so Rust cannot take an earlier
+        // registration's answer for this one.
+        Self.lock.lock()
+        Self.registration = nil
+        Self.lock.unlock()
         DispatchQueue.main.async {
             Self.installDelegateHooks()
+            guard Self.registrationHooked else {
+                Self.finishRegistration([
+                    "error": "The app delegate handles the APNs registration callbacks itself, so the token cannot reach this plugin.",
+                ])
+                return
+            }
             UIApplication.shared.registerForRemoteNotifications()
         }
         return nil
+    }
+
+    @objc
+    public func takeRegistrationFromRust() -> String? {
+        Self.lock.lock()
+        defer { Self.lock.unlock() }
+        let taken = Self.registration
+        Self.registration = nil
+        return taken
+    }
+
+    /// Store a registration's answer, success or failure, and tell Rust.
+    fileprivate static func finishRegistration(_ answer: [String: String]) {
+        guard let data = try? JSONSerialization.data(withJSONObject: answer),
+              let text = String(data: data, encoding: .utf8) else { return }
+        lock.lock()
+        registration = text
+        lock.unlock()
+        RustNotify.send("push_notifications", "token")
     }
 
     @objc
@@ -98,6 +145,7 @@ public class PushNotificationsPlugin: NSObject {
         if changed {
             NotificationCenterRelay.enqueuePush(["type": "token", "token": hex])
         }
+        finishRegistration(["token": hex])
     }
 
     private static func installDelegateHooks() {
@@ -115,6 +163,7 @@ public class PushNotificationsPlugin: NSObject {
                 "type": "registrationFailed",
                 "error": error.localizedDescription,
             ])
+            finishRegistration(["error": error.localizedDescription])
         }
         // A push with an alert is reported by the notification center delegate
         // when it arrives in the foreground, and iOS may call this one for it
@@ -137,25 +186,27 @@ public class PushNotificationsPlugin: NSObject {
 
         // Added one at a time with the block's own type: a block passed on as
         // `Any` is not guaranteed to reach the runtime as a block.
-        var added = false
-        added = add(
+        let tokenAdded = add(
             cls,
             #selector(UIApplicationDelegate.application(_:didRegisterForRemoteNotificationsWithDeviceToken:)),
             imp_implementationWithBlock(registered),
             "v@:@@"
-        ) || added
-        added = add(
+        )
+        let failureAdded = add(
             cls,
             #selector(UIApplicationDelegate.application(_:didFailToRegisterForRemoteNotificationsWithError:)),
             imp_implementationWithBlock(failed),
             "v@:@@"
-        ) || added
-        added = add(
+        )
+        let dataAdded = add(
             cls,
             #selector(UIApplicationDelegate.application(_:didReceiveRemoteNotification:fetchCompletionHandler:)),
             imp_implementationWithBlock(data),
             "v@:@@@?"
-        ) || added
+        )
+        // Both, or a registration could end on a callback nobody hears.
+        registrationHooked = tokenAdded && failureAdded
+        let added = tokenAdded || failureAdded || dataAdded
         if added {
             refreshDelegate()
         }

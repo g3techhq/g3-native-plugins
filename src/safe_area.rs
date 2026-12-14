@@ -27,31 +27,35 @@ unsafe extern "Kotlin" {
 const SAFE_AREA_CLASS: &str = "dev.dioxus.g3_native_plugins.safe_area.SafeAreaPlugin";
 
 /// Publishes system-bar insets to the page, and hides or shows the bars.
-pub struct SafeArea {
-    #[cfg(target_os = "android")]
-    plugin: Option<crate::android_bridge::AndroidPlugin>,
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SafeArea;
+
+#[cfg(target_os = "android")]
+static PLUGIN: crate::native::Shared<crate::android_bridge::AndroidPlugin> =
+    crate::native::Shared::new();
+
+#[cfg(target_os = "android")]
+fn plugin() -> Result<&'static crate::android_bridge::AndroidPlugin, String> {
+    PLUGIN.get(|| crate::android_bridge::AndroidPlugin::new(SAFE_AREA_CLASS))
 }
 
 impl SafeArea {
-    /// A handle that opens the platform plugin on first use. Public so code
-    /// outside a component (a `#[host]` function in a hosted app) can hold one;
-    /// in components, use [`crate::NativePlugins`].
-    pub fn new() -> Self {
-        Self {
-            #[cfg(target_os = "android")]
-            plugin: None,
-        }
+    /// A handle on the process-wide plugin, which is made on first use. Public
+    /// so code outside a component (a `#[host]` function in a hosted app) can
+    /// hold one; in components, use [`crate::NativePlugins`].
+    pub const fn new() -> Self {
+        Self
     }
 
     /// Starts publishing the insets, now and whenever they change (rotation,
     /// a cutout, the bars hidden or shown). Safe to call again: the page gets
     /// the current values, which is what a reloaded page needs.
-    pub fn start(&mut self) -> Result<(), String> {
+    pub fn start(&self) -> Result<(), String> {
         crate::forward_to_host!("safe_area", "start", {});
 
         #[cfg(target_os = "android")]
         {
-            self.plugin()?.keep_unit("startFromRust")
+            plugin()?.keep_unit("startFromRust")
         }
 
         #[cfg(not(target_os = "android"))]
@@ -62,13 +66,12 @@ impl SafeArea {
     /// Hides the status and navigation bars (`true`) or shows them. Hidden, a
     /// swipe from the edge shows them for a moment, and the published insets
     /// drop to 0, so the page fills the screen. Inert outside Android.
-    pub fn set_bars_hidden(&mut self, hidden: bool) -> Result<(), String> {
+    pub fn set_bars_hidden(&self, hidden: bool) -> Result<(), String> {
         crate::forward_to_host!("safe_area", "set_bars_hidden", { "hidden": hidden });
 
         #[cfg(target_os = "android")]
         {
-            self.plugin()?
-                .keep_unit_bool("setBarsHiddenFromRust", hidden)
+            plugin()?.keep_unit_bool("setBarsHiddenFromRust", hidden)
         }
 
         #[cfg(not(target_os = "android"))]
@@ -77,19 +80,5 @@ impl SafeArea {
             let _ = hidden;
             Ok(())
         }
-    }
-
-    #[cfg(target_os = "android")]
-    fn plugin(&mut self) -> Result<&crate::android_bridge::AndroidPlugin, String> {
-        if self.plugin.is_none() {
-            self.plugin = Some(crate::android_bridge::AndroidPlugin::new(SAFE_AREA_CLASS)?);
-        }
-        Ok(self.plugin.as_ref().expect("created above"))
-    }
-}
-
-impl Default for SafeArea {
-    fn default() -> Self {
-        Self::new()
     }
 }

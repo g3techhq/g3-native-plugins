@@ -34,6 +34,9 @@ unsafe extern "Swift" {
 
     /// Removes and returns the oldest queued link.
     pub fn takeLinkFromRust(this: &DeepLinksPlugin) -> Option<String>;
+
+    /// Hands Swift the function `RustNotify` calls when a link is queued.
+    pub fn setNotifyFromRust(this: &DeepLinksPlugin, address: u64);
 }
 
 /// The URLs a universal link, App Link, or custom scheme opened the app with.
@@ -49,22 +52,21 @@ unsafe extern "Swift" {
 /// the two platforms fetch to verify the claim. What neither covers is the URL
 /// itself once the app is open, which is what this does.
 ///
-/// Links are queued and polled rather than pushed at a listener. A link can
-/// arrive before the app has rendered anything able to receive it — a cold
-/// start is the normal case, not the edge case — and unlike a back gesture it
-/// is a value that must not be dropped. Drain it wherever routing decisions are
-/// made:
+/// Links are queued on the native side rather than pushed at a listener. A
+/// link can arrive before the app has rendered anything able to receive it — a
+/// cold start is the normal case, not the edge case — and unlike a back
+/// gesture it is a value that must not be dropped. The native side tells Rust
+/// when it queues one (`docs/callbacks.md`), and
+/// [`next_link`](DeepLinks::next_link) answers with the oldest waiting link, at
+/// once if one queued before anything asked. Await it wherever routing
+/// decisions are made:
 ///
 /// ```rust,ignore
-/// let mut plugins = use_context::<NativePlugins>();
-/// let navigator = use_navigator();
+/// let deep_links = use_context::<NativePlugins>().deep_links;
 ///
 /// use_future(move || async move {
-///     loop {
-///         while let Ok(Some(url)) = plugins.deep_links.write().take_link() {
-///             // Route on the URL however the app wants to.
-///         }
-///         gloo_timers::future::TimeoutFuture::new(200).await;
+///     while let Ok(url) = deep_links.next_link().await {
+///         // Route on the URL however the app wants to.
 ///     }
 /// });
 /// ```
@@ -72,101 +74,49 @@ unsafe extern "Swift" {
 /// [`prepare`](DeepLinks::prepare) is worth calling as early as the app can
 /// manage, because on iOS a cold-start link is read from the launch options and
 /// they are only observable before launching finishes. [`DeepLinks::new`] is
-/// public so that can happen ahead of the plugin provider, and the queue lives
-/// on the native side rather than in this struct, so a link is never stranded
-/// on an instance that has since been dropped.
+/// public so that can happen ahead of the plugin provider; every handle reads
+/// the same process-wide queue, so a link is never stranded on a handle that
+/// has since been dropped.
 ///
 /// On the web the browser hands the app its URL directly and the router already
-/// routes it, and desktop has no equivalent delivery, so both are inert and
-/// callers need no cfg of their own.
-#[cfg(all(feature = "deep-links", any(target_os = "android", target_os = "ios")))]
-pub struct DeepLinks {
-    plugin: Option<DeepLinksHandle>,
-}
-
-/// The inert deep-link facade: see the native [`DeepLinks`] for the contract.
-#[cfg(all(feature = "deep-links", any(target_arch = "wasm32", desktop)))]
+/// routes it, and desktop has no equivalent delivery, so both are inert:
+/// `prepare` does nothing and `next_link` never answers, so a loop like the one
+/// above waits rather than spins. A hosted page gets the links its host was
+/// opened with. Callers need no cfg of their own.
+#[cfg(all(
+    feature = "deep-links",
+    any(
+        target_arch = "wasm32",
+        target_os = "android",
+        target_os = "ios",
+        desktop
+    )
+))]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct DeepLinks;
 
 #[cfg(all(feature = "deep-links", any(target_os = "android", target_os = "ios")))]
-impl DeepLinks {
-    /// Create an unprepared deep-link receiver.
-    ///
-    /// Public, unlike most plugins here, so an app can prepare the native side
-    /// before [`crate::NativePluginsProvider`] exists. The queue is shared
-    /// across instances, so an early instance and the provider's own see the
-    /// same links.
-    pub fn new() -> Self {
-        Self { plugin: None }
-    }
+static PLUGIN: crate::native::Shared<DeepLinksHandle> = crate::native::Shared::new();
 
-    fn get_plugin(&mut self) -> Result<&DeepLinksHandle, String> {
-        if self.plugin.is_none() {
-            #[cfg(target_os = "android")]
-            let created = DeepLinksHandle::new(DEEP_LINKS_CLASS)?;
+/// Whether `prepare` has run in this process, so `next_link` can do it for an
+/// app that never called it.
+#[cfg(all(feature = "deep-links", any(target_os = "android", target_os = "ios")))]
+static PREPARED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-            #[cfg(target_os = "ios")]
+#[cfg(all(feature = "deep-links", any(target_os = "android", target_os = "ios")))]
+fn plugin() -> Result<&'static DeepLinksHandle, String> {
+    PLUGIN.get(|| {
+        #[cfg(target_os = "android")]
+        return DeepLinksHandle::new(DEEP_LINKS_CLASS);
+
+        #[cfg(target_os = "ios")]
+        {
             let created = DeepLinksPlugin::new()
                 .map_err(|error| format!("Failed to create DeepLinksPlugin: {error:?}"))?;
-            self.plugin = Some(created);
+            setNotifyFromRust(&created, crate::notify::swift_address())?;
+            Ok(created)
         }
-        Ok(self.plugin.as_ref().unwrap())
-    }
-
-    /// Start collecting links.
-    ///
-    /// Call this as early as the app can. On iOS a link that started the app is
-    /// only readable from the launch options, so preparing after launch has
-    /// finished can miss a cold-start link; on Android the launch Intent stays
-    /// readable and timing does not matter. Calling it more than once is
-    /// harmless and does not re-deliver a link already queued.
-    pub fn prepare(&mut self) -> Result<(), String> {
-        let plugin = self.get_plugin()?;
-
-        #[cfg(target_os = "android")]
-        plugin.keep_unit("prepareFromRust")?;
-
-        #[cfg(target_os = "ios")]
-        prepareFromRust(plugin)?;
-        Ok(())
-    }
-
-    /// Take the oldest link not yet handled, or `None` when none are waiting.
-    ///
-    /// Preparation happens on the platform's main thread while this is called
-    /// from a Dioxus effect thread, so a link queued at launch may need a poll
-    /// or two to appear. Drain in a loop until this returns `None`.
-    pub fn take_link(&mut self) -> Result<Option<String>, String> {
-        let plugin = self.get_plugin()?;
-
-        #[cfg(target_os = "android")]
-        return plugin.call_string("takeLinkFromRust");
-
-        #[cfg(target_os = "ios")]
-        return Ok(takeLinkFromRust(plugin)?);
-    }
-}
-
-#[cfg(all(feature = "deep-links", any(target_arch = "wasm32", desktop)))]
-impl DeepLinks {
-    /// Create the inert deep-link facade used where nothing delivers links.
-    pub fn new() -> Self {
-        Self
-    }
-
-    /// No-op: the browser routes its own URL, and desktop delivers no links here.
-    pub fn prepare(&mut self) -> Result<(), String> {
-        Ok(())
-    }
-
-    /// Always `None`: nothing on these targets queues a link, except a hosted
-    /// page, whose host passes on the links the app was opened with.
-    pub fn take_link(&mut self) -> Result<Option<String>, String> {
-        #[cfg(all(feature = "hosted-page", target_arch = "wasm32"))]
-        return Ok(crate::hosted::page::take_link());
-        #[allow(unreachable_code, reason = "A hosted page has already returned.")]
-        Ok(None)
-    }
+    })
 }
 
 #[cfg(all(
@@ -178,10 +128,87 @@ impl DeepLinks {
         desktop
     )
 ))]
-impl Default for DeepLinks {
-    fn default() -> Self {
-        Self::new()
+impl DeepLinks {
+    /// A handle on the process-wide receiver, which is made on first use.
+    ///
+    /// Public, unlike most plugins here, so an app can prepare the native side
+    /// before [`crate::NativePluginsProvider`] exists. The queue is shared
+    /// across handles, so an early handle and the provider's own see the same
+    /// links.
+    pub const fn new() -> Self {
+        Self
     }
+
+    /// Start collecting links.
+    ///
+    /// Call this as early as the app can. On iOS a link that started the app is
+    /// only readable from the launch options, so preparing after launch has
+    /// finished can miss a cold-start link; on Android the launch Intent stays
+    /// readable and timing does not matter. Calling it more than once is
+    /// harmless and does not re-deliver a link already queued.
+    pub fn prepare(&self) -> Result<(), String> {
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        {
+            let plugin = plugin()?;
+            #[cfg(target_os = "android")]
+            plugin.keep_unit("prepareFromRust")?;
+            #[cfg(target_os = "ios")]
+            prepareFromRust(plugin)?;
+            PREPARED.store(true, std::sync::atomic::Ordering::Release);
+        }
+        Ok(())
+    }
+
+    /// The oldest link not yet handed out: at once if one is waiting (a
+    /// cold-start link queued before anything asked included), otherwise when
+    /// the next one arrives. Each link is returned once.
+    ///
+    /// Prepares the receiver first if [`prepare`](DeepLinks::prepare) has not
+    /// run, so the queue fills at all; on iOS that may be too late for a
+    /// cold-start link, which is why `prepare` belongs in `main`.
+    ///
+    /// Where nothing delivers links (desktop, a plain browser) this is an
+    /// `Err` at once, not a wait that never ends.
+    pub async fn next_link(&self) -> Result<String, String> {
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        {
+            if !PREPARED.load(std::sync::atomic::Ordering::Acquire) {
+                self.prepare()?;
+            }
+            let plugin = plugin()?;
+            crate::notify::next("deep_links", "link", || take_link(plugin)).await
+        }
+
+        #[cfg(all(feature = "hosted-page", target_arch = "wasm32"))]
+        {
+            crate::notify::next(
+                "deep_links",
+                "link",
+                || Ok(crate::hosted::page::take_link()),
+            )
+            .await
+        }
+
+        #[cfg(not(any(
+            target_os = "android",
+            target_os = "ios",
+            all(feature = "hosted-page", target_arch = "wasm32")
+        )))]
+        // No link ever arrives here (the browser routes its own URL, and
+        // desktop has none): a stream with nothing in it, rather than an
+        // error a `loop` around it would spin on.
+        std::future::pending().await
+    }
+}
+
+/// The oldest queued link, removed from the queue, or `None`.
+#[cfg(all(feature = "deep-links", any(target_os = "android", target_os = "ios")))]
+fn take_link(plugin: &DeepLinksHandle) -> Result<Option<String>, String> {
+    #[cfg(target_os = "android")]
+    return plugin.call_string("takeLinkFromRust");
+
+    #[cfg(target_os = "ios")]
+    return Ok(takeLinkFromRust(plugin)?);
 }
 
 /// The contents of an `apple-app-site-association` file, which iOS fetches

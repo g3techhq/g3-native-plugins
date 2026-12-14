@@ -6,10 +6,13 @@ import UserNotifications
  * Local notifications through `UNUserNotificationCenter`: shown now or on a
  * trigger, with buttons and text replies.
  *
- * Several of the center's queries only answer through a completion handler.
- * Those are waited for here, with a timeout, which is safe on any thread:
- * the center runs its completions on a queue of its own, never the one that
- * is waiting. Commands answer nil, or a JSON object carrying `error`.
+ * Several of the center's queries only answer through a completion handler:
+ * the settings, adding a request, and the pending and delivered lists. Rust
+ * starts those with an id and awaits them; the completion stores its answer
+ * under that id and tells Rust (`RustNotify`, see the crate's
+ * `docs/callbacks.md`), which takes it with `takeAnswerFromRust`. Nothing here
+ * waits on the calling thread. Commands answer nil, or a JSON object carrying
+ * `error`.
  */
 @objc(NotificationsPlugin)
 public class NotificationsPlugin: NSObject {
@@ -18,9 +21,11 @@ public class NotificationsPlugin: NSObject {
     /// Where its schedule rides, so `pending()` can report it back as given.
     static let scheduleKey = "g3.schedule"
 
-    private static let timeout = DispatchTimeInterval.seconds(5)
-
     private var center: UNUserNotificationCenter { UNUserNotificationCenter.current() }
+
+    private let lock = NSLock()
+    /// Answers to started queries, by the id Rust gave them, until taken.
+    private var answers: [String: String] = [:]
 
     private static func json(_ object: Any) -> String {
         guard JSONSerialization.isValidJSONObject(object),
@@ -44,16 +49,25 @@ public class NotificationsPlugin: NSObject {
         return try? JSONSerialization.jsonObject(with: data)
     }
 
-    /// Wait for a completion-handler API, for at most [timeout].
-    private static func wait<T>(_ start: (@escaping (T) -> Void) -> Void) -> T? {
-        let done = DispatchSemaphore(value: 0)
-        let box = Box<T>()
-        start { value in
-            box.value = value
-            done.signal()
-        }
-        guard done.wait(timeout: .now() + timeout) == .success else { return nil }
-        return box.value
+    /// Store the answer to query `id`, then tell Rust. From any thread.
+    private func answer(_ id: String, _ text: String) {
+        lock.lock()
+        answers[id] = text
+        lock.unlock()
+        RustNotify.send("notifications", "answer")
+    }
+
+    /// Rust hands over the function `RustNotify` calls when a result is stored.
+    @objc
+    public func setNotifyFromRust(_ address: UInt64) {
+        RustNotify.set(address)
+    }
+
+    @objc
+    public func takeAnswerFromRust(_ id: String) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return answers.removeValue(forKey: id)
     }
 
     @objc
@@ -66,28 +80,34 @@ public class NotificationsPlugin: NSObject {
         NotificationCenterRelay.takeLocal()
     }
 
+    /// Answers the bare state name: `prompt`, `denied` or `granted`.
     @objc
-    public func checkPermissionsFromRust() -> String? {
-        guard let settings = Self.wait({ self.center.getNotificationSettings(completionHandler: $0) }) else {
-            return nil
-        }
-        switch settings.authorizationStatus {
-        case .notDetermined:
-            return "prompt"
-        case .denied:
-            return "denied"
-        default:
-            // Authorized, provisional, and ephemeral all let the app post.
-            return "granted"
+    public func startCheckPermissionsFromRust(_ id: String) {
+        center.getNotificationSettings { settings in
+            let state: String
+            switch settings.authorizationStatus {
+            case .notDetermined:
+                state = "prompt"
+            case .denied:
+                state = "denied"
+            default:
+                // Authorized, provisional, and ephemeral all let the app post.
+                state = "granted"
+            }
+            self.answer(id, state)
         }
     }
 
+    /// iOS prompts once per install; after that the completion runs at once
+    /// with no dialog. Either way it is the answer Rust waits for, failures
+    /// included.
     @objc
     public func requestPermissionsFromRust() {
         center.requestAuthorization(options: [.alert, .sound, .badge]) { _, error in
             if let error = error {
                 NSLog("[NotificationsPlugin] permission request failed: \(error)")
             }
+            RustNotify.send("notifications", "permissions")
         }
     }
 
@@ -132,11 +152,19 @@ public class NotificationsPlugin: NSObject {
         return UNTimeIntervalNotificationTrigger(timeInterval: delay, repeats: false)
     }
 
+    /// `requestJson` is `{"id": …, "notification": {…}}`. Answers `{}`, or
+    /// an object carrying `error`.
     @objc
-    public func showFromRust(_ notificationJson: String) -> String? {
-        guard let notification = Self.decode(notificationJson) as? [String: Any],
-              let id = notification["id"] as? Int else {
-            return Self.errorJson("Could not read the notification.")
+    public func startShowFromRust(_ requestJson: String) {
+        guard let request = Self.decode(requestJson) as? [String: Any],
+              let id = request["id"] as? String else {
+            NSLog("[NotificationsPlugin] show request without an id: \(requestJson)")
+            return
+        }
+        guard let notification = request["notification"] as? [String: Any],
+              let number = notification["id"] as? Int else {
+            answer(id, Self.errorJson("Could not read the notification."))
+            return
         }
         let content = UNMutableNotificationContent()
         content.title = notification["title"] as? String ?? ""
@@ -160,38 +188,37 @@ public class NotificationsPlugin: NSObject {
         do {
             trigger = try Self.trigger(schedule)
         } catch {
-            return Self.errorJson("\(error)")
+            answer(id, Self.errorJson("\(error)"))
+            return
         }
-        let request = UNNotificationRequest(
-            identifier: String(id),
+        let added = UNNotificationRequest(
+            identifier: String(number),
             content: content,
             trigger: trigger
         )
-        let added: Error?? = Self.wait { done in self.center.add(request) { done($0) } }
-        guard let outcome = added else {
-            return Self.errorJson("The notification center did not answer.")
+        center.add(added) { error in
+            if let error = error {
+                self.answer(id, Self.errorJson("Could not show the notification: \(error.localizedDescription)"))
+            } else {
+                self.answer(id, "{}")
+            }
         }
-        if let error = outcome {
-            return Self.errorJson("Could not show the notification: \(error.localizedDescription)")
-        }
-        return nil
     }
 
     @objc
-    public func pendingFromRust() -> String? {
-        guard let requests = Self.wait({ self.center.getPendingNotificationRequests(completionHandler: $0) }) else {
-            return Self.errorJson("The notification center did not answer.")
+    public func startPendingFromRust(_ id: String) {
+        center.getPendingNotificationRequests { requests in
+            let pending: [[String: Any]] = requests.compactMap { request -> [String: Any]? in
+                guard let number = Int(request.identifier) else { return nil }
+                return [
+                    "id": number,
+                    "title": request.content.title,
+                    "body": NotificationCenterRelay.nullIfEmpty(request.content.body),
+                    "schedule": request.content.userInfo[Self.scheduleKey] ?? NSNull(),
+                ]
+            }
+            self.answer(id, Self.json(pending))
         }
-        let pending: [[String: Any]] = requests.compactMap { request -> [String: Any]? in
-            guard let id = Int(request.identifier) else { return nil }
-            return [
-                "id": id,
-                "title": request.content.title,
-                "body": NotificationCenterRelay.nullIfEmpty(request.content.body),
-                "schedule": request.content.userInfo[Self.scheduleKey] ?? NSNull(),
-            ]
-        }
-        return Self.json(pending)
     }
 
     private static func identifiers(_ idsJson: String) -> [String]? {
@@ -215,14 +242,13 @@ public class NotificationsPlugin: NSObject {
 
     /// Only this plugin's: a push the system displayed has no numeric id.
     @objc
-    public func activeFromRust() -> String? {
-        guard let delivered = Self.wait({ self.center.getDeliveredNotifications(completionHandler: $0) }) else {
-            return Self.errorJson("The notification center did not answer.")
+    public func startActiveFromRust(_ id: String) {
+        center.getDeliveredNotifications { delivered in
+            let active = delivered
+                .filter { !NotificationCenterRelay.isRemote($0) && Int($0.request.identifier) != nil }
+                .map { NotificationCenterRelay.jsonSafe(NotificationCenterRelay.summary($0.request)) }
+            self.answer(id, Self.json(active))
         }
-        let active = delivered
-            .filter { !NotificationCenterRelay.isRemote($0) && Int($0.request.identifier) != nil }
-            .map { NotificationCenterRelay.jsonSafe(NotificationCenterRelay.summary($0.request)) }
-        return Self.json(active)
     }
 
     @objc
@@ -289,11 +315,6 @@ public class NotificationsPlugin: NSObject {
         center.setNotificationCategories(categories)
         return nil
     }
-}
-
-/// Carries a completion's value out to the thread waiting on it.
-private final class Box<T> {
-    var value: T?
 }
 
 private struct PluginError: Error, CustomStringConvertible {

@@ -19,8 +19,8 @@ class AlarmReceiver : BroadcastReceiver() {
 }
 
 /**
- * A button that does not open the app. The press is recorded for Rust to
- * collect on its next poll, and the notification is taken down, since Android
+ * A button that does not open the app. The press is queued for Rust, which
+ * is told if it is running, and the notification is taken down, since Android
  * leaves it up after a button press and the user has already answered it. An
  * ongoing one stays: it belongs to [OngoingService] and lives as long as it.
  */

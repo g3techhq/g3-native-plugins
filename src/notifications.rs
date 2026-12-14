@@ -1,9 +1,3 @@
-#[cfg(any(
-    target_arch = "wasm32",
-    target_os = "android",
-    target_os = "ios",
-    desktop
-))]
 use crate::permissions::PermissionState;
 use serde::{Deserialize, Serialize};
 
@@ -37,28 +31,33 @@ type NotificationsHandle = crate::android_bridge::AndroidPlugin;
 #[cfg(target_os = "ios")]
 type NotificationsHandle = NotificationsPlugin;
 
+/// iOS answers the settings, add, pending and delivered queries only through
+/// completion handlers, so those are started here and their answers taken by
+/// id once Swift says one is stored (`takeAnswerFromRust`).
 #[cfg(target_os = "ios")]
 #[manganis::ffi("src/ios")]
 unsafe extern "Swift" {
     pub type NotificationsPlugin;
 
+    pub fn setNotifyFromRust(this: &NotificationsPlugin, address: u64);
+
     pub fn prepareFromRust(this: &NotificationsPlugin);
 
-    pub fn checkPermissionsFromRust(this: &NotificationsPlugin) -> Option<String>;
+    pub fn startCheckPermissionsFromRust(this: &NotificationsPlugin, id: String);
 
     pub fn requestPermissionsFromRust(this: &NotificationsPlugin);
 
     pub fn openSettingsFromRust(this: &NotificationsPlugin);
 
-    pub fn showFromRust(this: &NotificationsPlugin, notificationJson: String) -> Option<String>;
+    pub fn startShowFromRust(this: &NotificationsPlugin, requestJson: String);
 
-    pub fn pendingFromRust(this: &NotificationsPlugin) -> Option<String>;
+    pub fn startPendingFromRust(this: &NotificationsPlugin, id: String);
 
     pub fn cancelFromRust(this: &NotificationsPlugin, idsJson: String) -> Option<String>;
 
     pub fn cancelAllFromRust(this: &NotificationsPlugin) -> Option<String>;
 
-    pub fn activeFromRust(this: &NotificationsPlugin) -> Option<String>;
+    pub fn startActiveFromRust(this: &NotificationsPlugin, id: String);
 
     pub fn removeActiveFromRust(this: &NotificationsPlugin, idsJson: String) -> Option<String>;
 
@@ -76,6 +75,8 @@ unsafe extern "Swift" {
         typesJson: String,
     ) -> Option<String>;
 
+    pub fn takeAnswerFromRust(this: &NotificationsPlugin, id: String) -> Option<String>;
+
     pub fn takeEventFromRust(this: &NotificationsPlugin) -> Option<String>;
 }
 
@@ -89,7 +90,7 @@ pub const TAP_ACTION: &str = "tap";
 /// let reminder = Notification::new(7, "Tee time in 30 minutes")
 ///     .body("Hole 1, Pine Valley")
 ///     .schedule(Schedule::At { at_ms: tee_time_ms - 30 * 60_000, allow_while_idle: true });
-/// plugins.notifications.write().show(&reminder)?;
+/// notifications.show(&reminder).await?;
 /// ```
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -338,7 +339,8 @@ pub struct Action {
     /// The button label.
     pub title: String,
     /// Bring the app to the foreground when tapped. Otherwise the event is
-    /// recorded without opening the app and waits for the next poll.
+    /// recorded without opening the app, and waits in the queue until the app
+    /// runs again to read it.
     pub foreground: bool,
     /// iOS: show it in red.
     pub destructive: bool,
@@ -357,44 +359,73 @@ pub struct Action {
 /// platforms — the counterpart of Tauri's notification plugin.
 ///
 /// ```rust,ignore
-/// let mut plugins = use_context::<NativePlugins>();
-///
-/// if plugins.notifications.write().check_permissions()? != PermissionState::Granted {
-///     plugins.notifications.write().request_permissions()?;
-/// }
-/// plugins.notifications.write().show(&Notification::new(1, "Round saved").body("18 holes, 72"))?;
-///
-/// // Wherever the app polls:
-/// while let Ok(Some(event)) = plugins.notifications.write().take_event() {
-///     if let NotificationEvent::Action { notification, .. } = event {
-///         // Route on notification.extra.
+/// let notifications = use_context::<NativePlugins>().notifications;
+/// spawn(async move {
+///     if notifications.check_permissions().await? != PermissionState::Granted {
+///         notifications.request_permissions().await?;
 ///     }
-/// }
+///     notifications.show(&Notification::new(1, "Round saved").body("18 holes, 72")).await?;
+///     Ok::<_, String>(())
+/// });
+///
+/// // Taps, button presses and foreground deliveries, as they happen:
+/// spawn(async move {
+///     while let Ok(event) = notifications.next_event().await {
+///         if let NotificationEvent::Action { notification, .. } = event {
+///             // Route on notification.extra.
+///         }
+///     }
+/// });
 /// ```
 ///
 /// Taps and foreground deliveries arrive on platform callbacks, often before
-/// the app has rendered anything, so they are queued natively and polled with
-/// [`take_event`](Notifications::take_event), the same contract as deep
-/// links. A tap that launched the app is only caught if
-/// [`prepare`](Notifications::prepare) ran before launching finished, so call
-/// it in `main` — [`Notifications::new`] is public for that.
+/// the app has rendered anything, so they are queued natively and the native
+/// side tells Rust when one is stored (`docs/callbacks.md`):
+/// [`next_event`](Notifications::next_event) answers at once while events
+/// wait, and wakes for the next one otherwise. A tap that launched the app is
+/// only caught if [`prepare`](Notifications::prepare) ran before launching
+/// finished, so call it in `main` — [`Notifications::new`] is public for that.
 ///
 /// Android 13 and later asks for the `POST_NOTIFICATIONS` permission at run
 /// time, which is what [`request_permissions`](Notifications::request_permissions)
-/// raises; older Android grants it at install. iOS always asks. As with
-/// geolocation, the answer is read by polling
-/// [`check_permissions`](Notifications::check_permissions).
+/// raises; older Android grants it at install. iOS always asks. The request
+/// resolves once the user has answered.
 ///
-/// The web and desktop builds are inert, so callers need no cfg of their own.
+/// iOS answers permission checks, adding a notification, and the pending and
+/// delivered lists only through completion handlers, which is why
+/// [`check_permissions`](Notifications::check_permissions),
+/// [`show`](Notifications::show), [`pending`](Notifications::pending) and
+/// [`active`](Notifications::active) are `async fn`s. Android answers them at
+/// once. The rest answer at once on both and stay synchronous.
+///
+/// The web and desktop builds are inert, so callers need no cfg of their own:
+/// commands do nothing, lists are empty, permission reads
+/// [`PermissionState::Prompt`], and a permission request or
+/// [`next_event`](Notifications::next_event) fails at once saying so.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Notifications;
+
 #[cfg(any(target_os = "android", target_os = "ios"))]
-pub struct Notifications {
-    plugin: Option<NotificationsHandle>,
+static PLUGIN: crate::native::Shared<NotificationsHandle> = crate::native::Shared::new();
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+fn plugin() -> Result<&'static NotificationsHandle, String> {
+    PLUGIN.get(|| {
+        #[cfg(target_os = "android")]
+        return NotificationsHandle::new(NOTIFICATIONS_CLASS);
+
+        #[cfg(target_os = "ios")]
+        {
+            let created = NotificationsPlugin::new()
+                .map_err(|error| format!("Failed to create NotificationsPlugin: {error:?}"))?;
+            setNotifyFromRust(&created, crate::notify::swift_address())?;
+            Ok(created)
+        }
+    })
 }
 
-/// The inert notifications facade: see the native [`Notifications`] for the
-/// contract.
-#[cfg(any(target_arch = "wasm32", desktop))]
-pub struct Notifications;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+const UNAVAILABLE: &str = "Notifications are not available here";
 
 /// The native side answers a command with nothing, or with a JSON object
 /// carrying `error`.
@@ -432,219 +463,346 @@ fn encode<T: Serialize>(value: &T, what: &str) -> Result<String, String> {
     serde_json::to_string(value).map_err(|error| format!("Failed to encode {what}: {error}"))
 }
 
+/// The permission as both platforms spell it: a bare state name.
 #[cfg(any(target_os = "android", target_os = "ios"))]
+fn permission(reported: Option<String>) -> Result<PermissionState, String> {
+    let state = reported.ok_or("Notification permission was not reported")?;
+    serde_json::from_value(serde_json::Value::String(state))
+        .map_err(|error| format!("Failed to read notification permission: {error}"))
+}
+
+/// Start an iOS query with `start`, handing it a fresh id, and wait for the
+/// answer Swift stores under that id. Ids rather than one slot, so two
+/// `show`s in flight cannot swap each other's errors.
+#[cfg(target_os = "ios")]
+async fn ask(
+    start: impl FnOnce(&'static NotificationsHandle, String) -> Result<(), String>,
+) -> Result<String, String> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let plugin = plugin()?;
+    let id = NEXT.fetch_add(1, Ordering::Relaxed).to_string();
+    let started = id.clone();
+    crate::notify::request(
+        "notifications",
+        "answer",
+        move || start(plugin, started),
+        || Ok(takeAnswerFromRust(plugin, id.clone())?),
+    )
+    .await
+}
+
+/// The oldest queued event, if any.
+#[cfg(any(target_os = "android", target_os = "ios"))]
+fn take_event(plugin: &NotificationsHandle) -> Result<Option<NotificationEvent>, String> {
+    #[cfg(target_os = "android")]
+    let reported = plugin.call_string("takeEventFromRust")?;
+    #[cfg(target_os = "ios")]
+    let reported = takeEventFromRust(plugin)?;
+    match reported {
+        None => Ok(None),
+        Some(_) => parse(reported, "a notification event").map(Some),
+    }
+}
+
 impl Notifications {
-    /// Create the facade without touching the platform.
+    /// A handle on the process-wide plugin, which is made on first use.
     ///
     /// Public, unlike most plugins here, so an app can
     /// [`prepare`](Notifications::prepare) in `main`. The event queue lives on
-    /// the native side, so an early instance and the provider's own see the
+    /// the native side, so an early handle and the provider's own see the
     /// same events.
-    pub fn new() -> Self {
-        Self { plugin: None }
-    }
-
-    fn get_plugin(&mut self) -> Result<&NotificationsHandle, String> {
-        if self.plugin.is_none() {
-            #[cfg(target_os = "android")]
-            let created = NotificationsHandle::new(NOTIFICATIONS_CLASS)?;
-
-            #[cfg(target_os = "ios")]
-            let created = NotificationsPlugin::new()
-                .map_err(|error| format!("Failed to create NotificationsPlugin: {error:?}"))?;
-            self.plugin = Some(created);
-        }
-        Ok(self.plugin.as_ref().unwrap())
+    pub const fn new() -> Self {
+        Self
     }
 
     /// Start listening for taps and deliveries. Call it as early as the app
     /// can: a tap that launched the app is delivered during launch, and only
     /// to a listener already in place. Calling it again is harmless.
-    pub fn prepare(&mut self) -> Result<(), String> {
-        let plugin = self.get_plugin()?;
-
-        #[cfg(target_os = "android")]
-        plugin.keep_unit("prepareFromRust")?;
-
-        #[cfg(target_os = "ios")]
-        prepareFromRust(plugin)?;
+    pub fn prepare(&self) -> Result<(), String> {
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        {
+            let plugin = plugin()?;
+            #[cfg(target_os = "android")]
+            plugin.keep_unit("prepareFromRust")?;
+            #[cfg(target_os = "ios")]
+            prepareFromRust(plugin)?;
+        }
         Ok(())
     }
 
-    /// Whether the app may show notifications.
-    pub fn check_permissions(&mut self) -> Result<PermissionState, String> {
-        let plugin = self.get_plugin()?;
+    /// Whether the app may show notifications. Android answers at once; iOS
+    /// only through a completion handler.
+    pub async fn check_permissions(&self) -> Result<PermissionState, String> {
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        return Ok(PermissionState::Prompt);
 
         #[cfg(target_os = "android")]
-        let reported = plugin.call_string("checkPermissionsFromRust")?;
+        return permission(plugin()?.call_string("checkPermissionsFromRust")?);
 
         #[cfg(target_os = "ios")]
-        let reported = checkPermissionsFromRust(plugin)?;
-        let state = reported.ok_or("Notification permission was not reported")?;
-        serde_json::from_value(serde_json::Value::String(state))
-            .map_err(|error| format!("Failed to read notification permission: {error}"))
+        {
+            let answer = ask(|plugin, id| Ok(startCheckPermissionsFromRust(plugin, id)?)).await?;
+            permission(Some(answer))
+        }
     }
 
-    /// Show the system permission prompt. Returns as soon as it is raised;
-    /// poll [`check_permissions`](Notifications::check_permissions) for the
-    /// answer.
-    pub fn request_permissions(&mut self) -> Result<(), String> {
-        let plugin = self.get_plugin()?;
+    /// Show the system permission prompt, and return the state once the user
+    /// has answered. When there is nothing to ask (granted, refused for good,
+    /// or Android before 13, which grants at install) this answers at once
+    /// with the state as it is.
+    pub async fn request_permissions(&self) -> Result<PermissionState, String> {
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        return Err(UNAVAILABLE.to_string());
 
-        #[cfg(target_os = "android")]
-        plugin.call_unit("requestPermissionsFromRust")?;
-
-        #[cfg(target_os = "ios")]
-        requestPermissionsFromRust(plugin)?;
-        Ok(())
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        {
+            let current = self.check_permissions().await?;
+            if !matches!(
+                current,
+                PermissionState::Prompt | PermissionState::PromptWithRationale
+            ) {
+                return Ok(current);
+            }
+            let mut answered = crate::notify::listen("notifications", "permissions");
+            let plugin = plugin()?;
+            #[cfg(target_os = "android")]
+            plugin.call_unit("requestPermissionsFromRust")?;
+            #[cfg(target_os = "ios")]
+            requestPermissionsFromRust(plugin)?;
+            answered.changed().await;
+            self.check_permissions().await
+        }
     }
 
     /// Open the app's notification settings: the only way back once the user
     /// has refused.
-    pub fn open_settings(&mut self) -> Result<(), String> {
-        let plugin = self.get_plugin()?;
-
-        #[cfg(target_os = "android")]
-        plugin.call_unit("openSettingsFromRust")?;
-
-        #[cfg(target_os = "ios")]
-        openSettingsFromRust(plugin)?;
+    pub fn open_settings(&self) -> Result<(), String> {
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        {
+            let plugin = plugin()?;
+            #[cfg(target_os = "android")]
+            plugin.call_unit("openSettingsFromRust")?;
+            #[cfg(target_os = "ios")]
+            openSettingsFromRust(plugin)?;
+        }
         Ok(())
     }
 
     /// Show a notification now, or schedule it if it has a
-    /// [`schedule`](Notification::schedule).
-    pub fn show(&mut self, notification: &Notification) -> Result<(), String> {
+    /// [`schedule`](Notification::schedule). Resolves once the platform has
+    /// taken it, with its refusal if it did not.
+    pub async fn show(&self, notification: &Notification) -> Result<(), String> {
         if let Some(Schedule::Every { count: 0, .. }) = notification.schedule {
             return Err("A repeating schedule needs a count of at least one".to_string());
         }
-        let json = encode(notification, "the notification")?;
-        let plugin = self.get_plugin()?;
+
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        return Ok(());
 
         #[cfg(target_os = "android")]
-        return check(plugin.call_string_str("showFromRust", &json)?);
+        {
+            let json = encode(notification, "the notification")?;
+            check(plugin()?.call_string_str("showFromRust", &json)?)
+        }
 
         #[cfg(target_os = "ios")]
-        return check(showFromRust(plugin, json)?);
+        {
+            let notification = serde_json::to_value(notification)
+                .map_err(|error| format!("Failed to encode the notification: {error}"))?;
+            let answer = ask(|plugin, id| {
+                let request = serde_json::json!({ "id": id, "notification": notification });
+                Ok(startShowFromRust(plugin, request.to_string())?)
+            })
+            .await?;
+            check(Some(answer))
+        }
     }
 
     /// Scheduled notifications that have not fired yet.
-    pub fn pending(&mut self) -> Result<Vec<PendingNotification>, String> {
-        let plugin = self.get_plugin()?;
+    pub async fn pending(&self) -> Result<Vec<PendingNotification>, String> {
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        return Ok(Vec::new());
 
         #[cfg(target_os = "android")]
-        let reported = plugin.call_string("pendingFromRust")?;
+        return parse(
+            plugin()?.call_string("pendingFromRust")?,
+            "pending notifications",
+        );
 
         #[cfg(target_os = "ios")]
-        let reported = pendingFromRust(plugin)?;
-        parse(reported, "pending notifications")
+        {
+            let answer = ask(|plugin, id| Ok(startPendingFromRust(plugin, id)?)).await?;
+            parse(Some(answer), "pending notifications")
+        }
     }
 
     /// Cancel scheduled notifications before they fire.
-    pub fn cancel(&mut self, ids: &[i32]) -> Result<(), String> {
-        let json = encode(&ids, "notification ids")?;
-        let plugin = self.get_plugin()?;
+    pub fn cancel(&self, ids: &[i32]) -> Result<(), String> {
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        {
+            let _ = ids;
+            Ok(())
+        }
 
-        #[cfg(target_os = "android")]
-        return check(plugin.call_string_str("cancelFromRust", &json)?);
-
-        #[cfg(target_os = "ios")]
-        return check(cancelFromRust(plugin, json)?);
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        {
+            let json = encode(&ids, "notification ids")?;
+            let plugin = plugin()?;
+            #[cfg(target_os = "android")]
+            let reported = plugin.call_string_str("cancelFromRust", &json)?;
+            #[cfg(target_os = "ios")]
+            let reported = cancelFromRust(plugin, json)?;
+            check(reported)
+        }
     }
 
     /// Cancel every scheduled notification.
-    pub fn cancel_all(&mut self) -> Result<(), String> {
-        let plugin = self.get_plugin()?;
+    pub fn cancel_all(&self) -> Result<(), String> {
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        return Ok(());
 
-        #[cfg(target_os = "android")]
-        return check(plugin.call_string("cancelAllFromRust")?);
-
-        #[cfg(target_os = "ios")]
-        return check(cancelAllFromRust(plugin)?);
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        {
+            let plugin = plugin()?;
+            #[cfg(target_os = "android")]
+            let reported = plugin.call_string("cancelAllFromRust")?;
+            #[cfg(target_os = "ios")]
+            let reported = cancelAllFromRust(plugin)?;
+            check(reported)
+        }
     }
 
     /// Notifications from this app on screen now.
-    pub fn active(&mut self) -> Result<Vec<DeliveredNotification>, String> {
-        let plugin = self.get_plugin()?;
+    pub async fn active(&self) -> Result<Vec<DeliveredNotification>, String> {
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        return Ok(Vec::new());
 
         #[cfg(target_os = "android")]
-        let reported = plugin.call_string("activeFromRust")?;
+        return parse(
+            plugin()?.call_string("activeFromRust")?,
+            "active notifications",
+        );
 
         #[cfg(target_os = "ios")]
-        let reported = activeFromRust(plugin)?;
-        parse(reported, "active notifications")
+        {
+            let answer = ask(|plugin, id| Ok(startActiveFromRust(plugin, id)?)).await?;
+            parse(Some(answer), "active notifications")
+        }
     }
 
     /// Take notifications off the screen.
-    pub fn remove_active(&mut self, ids: &[i32]) -> Result<(), String> {
-        let json = encode(&ids, "notification ids")?;
-        let plugin = self.get_plugin()?;
+    pub fn remove_active(&self, ids: &[i32]) -> Result<(), String> {
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        {
+            let _ = ids;
+            Ok(())
+        }
 
-        #[cfg(target_os = "android")]
-        return check(plugin.call_string_str("removeActiveFromRust", &json)?);
-
-        #[cfg(target_os = "ios")]
-        return check(removeActiveFromRust(plugin, json)?);
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        {
+            let json = encode(&ids, "notification ids")?;
+            let plugin = plugin()?;
+            #[cfg(target_os = "android")]
+            let reported = plugin.call_string_str("removeActiveFromRust", &json)?;
+            #[cfg(target_os = "ios")]
+            let reported = removeActiveFromRust(plugin, json)?;
+            check(reported)
+        }
     }
 
     /// Take every notification from this app off the screen.
-    pub fn remove_all_active(&mut self) -> Result<(), String> {
-        let plugin = self.get_plugin()?;
+    pub fn remove_all_active(&self) -> Result<(), String> {
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        return Ok(());
 
-        #[cfg(target_os = "android")]
-        return check(plugin.call_string("removeAllActiveFromRust")?);
-
-        #[cfg(target_os = "ios")]
-        return check(removeAllActiveFromRust(plugin)?);
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        {
+            let plugin = plugin()?;
+            #[cfg(target_os = "android")]
+            let reported = plugin.call_string("removeAllActiveFromRust")?;
+            #[cfg(target_os = "ios")]
+            let reported = removeAllActiveFromRust(plugin)?;
+            check(reported)
+        }
     }
 
     /// Create or update an Android channel. Once created, Android lets the app
     /// change only its name and description; the rest belongs to the user.
-    pub fn create_channel(&mut self, channel: &Channel) -> Result<(), String> {
-        let json = encode(channel, "the channel")?;
-        let plugin = self.get_plugin()?;
+    pub fn create_channel(&self, channel: &Channel) -> Result<(), String> {
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        {
+            let _ = channel;
+            Ok(())
+        }
 
-        #[cfg(target_os = "android")]
-        return check(plugin.call_string_str("createChannelFromRust", &json)?);
-
-        #[cfg(target_os = "ios")]
-        return check(createChannelFromRust(plugin, json)?);
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        {
+            let json = encode(channel, "the channel")?;
+            let plugin = plugin()?;
+            #[cfg(target_os = "android")]
+            let reported = plugin.call_string_str("createChannelFromRust", &json)?;
+            #[cfg(target_os = "ios")]
+            let reported = createChannelFromRust(plugin, json)?;
+            check(reported)
+        }
     }
 
     /// Delete an Android channel.
-    pub fn delete_channel(&mut self, id: &str) -> Result<(), String> {
-        let plugin = self.get_plugin()?;
+    pub fn delete_channel(&self, id: &str) -> Result<(), String> {
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        {
+            let _ = id;
+            Ok(())
+        }
 
-        #[cfg(target_os = "android")]
-        return check(plugin.call_string_str("deleteChannelFromRust", id)?);
-
-        #[cfg(target_os = "ios")]
-        return check(deleteChannelFromRust(plugin, id.to_string())?);
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        {
+            let plugin = plugin()?;
+            #[cfg(target_os = "android")]
+            let reported = plugin.call_string_str("deleteChannelFromRust", id)?;
+            #[cfg(target_os = "ios")]
+            let reported = deleteChannelFromRust(plugin, id.to_string())?;
+            check(reported)
+        }
     }
 
     /// The app's Android channels. Always empty on iOS.
-    pub fn channels(&mut self) -> Result<Vec<Channel>, String> {
-        let plugin = self.get_plugin()?;
+    pub fn channels(&self) -> Result<Vec<Channel>, String> {
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        return Ok(Vec::new());
 
-        #[cfg(target_os = "android")]
-        let reported = plugin.call_string("channelsFromRust")?;
-
-        #[cfg(target_os = "ios")]
-        let reported = channelsFromRust(plugin)?;
-        parse(reported, "notification channels")
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        {
+            let plugin = plugin()?;
+            #[cfg(target_os = "android")]
+            let reported = plugin.call_string("channelsFromRust")?;
+            #[cfg(target_os = "ios")]
+            let reported = channelsFromRust(plugin)?;
+            parse(reported, "notification channels")
+        }
     }
 
     /// Register the button sets notifications can use, replacing any
     /// registered before.
-    pub fn register_action_types(&mut self, types: &[ActionType]) -> Result<(), String> {
-        let json = encode(&types, "the action types")?;
-        let plugin = self.get_plugin()?;
+    pub fn register_action_types(&self, types: &[ActionType]) -> Result<(), String> {
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        {
+            let _ = types;
+            Ok(())
+        }
 
-        #[cfg(target_os = "android")]
-        return check(plugin.call_string_str("registerActionTypesFromRust", &json)?);
-
-        #[cfg(target_os = "ios")]
-        return check(registerActionTypesFromRust(plugin, json)?);
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        {
+            let json = encode(&types, "the action types")?;
+            let plugin = plugin()?;
+            #[cfg(target_os = "android")]
+            let reported = plugin.call_string_str("registerActionTypesFromRust", &json)?;
+            #[cfg(target_os = "ios")]
+            let reported = registerActionTypesFromRust(plugin, json)?;
+            check(reported)
+        }
     }
 
     /// Android: show `notification` as the notification of a foreground
@@ -655,9 +813,9 @@ impl Notifications {
     ///
     /// The point is the buttons. Without a foreground service Android freezes
     /// a background app within seconds, and a button that does not open the
-    /// app waits in [`take_event`](Notifications::take_event)'s queue until
-    /// the user comes back. With one, the app keeps running and polling, so a
-    /// press is acted on at once.
+    /// app waits in the event queue until the user comes back. With one, the
+    /// app keeps running, so [`next_event`](Notifications::next_event) wakes
+    /// for a press at once.
     ///
     /// The notification cannot be swiped away and its buttons leave it up.
     /// Post it to a [`Importance::Low`] channel, or every start sounds.
@@ -670,163 +828,49 @@ impl Notifications {
     /// specific type (`connectedDevice`, `mediaPlayback`, ...) overrides it in
     /// its own manifest (see the README).
     ///
-    /// iOS has no foreground services: inert there.
+    /// iOS has no foreground services: inert there, and on the web and
+    /// desktop.
     #[cfg(feature = "foreground-service")]
-    pub fn start_foreground(&mut self, notification: &Notification) -> Result<(), String> {
+    pub fn start_foreground(&self, notification: &Notification) -> Result<(), String> {
         if notification.schedule.is_some() {
             return Err("A foreground service's notification is shown now, not scheduled".into());
         }
+
+        #[cfg(not(target_os = "android"))]
+        return Ok(());
+
         #[cfg(target_os = "android")]
         {
             let json = encode(notification, "the notification")?;
-            let plugin = self.get_plugin()?;
-            check(plugin.call_string_str("startForegroundFromRust", &json)?)
+            check(plugin()?.call_string_str("startForegroundFromRust", &json)?)
         }
-
-        #[cfg(target_os = "ios")]
-        Ok(())
     }
 
     /// Stop the service [`start_foreground`](Notifications::start_foreground)
     /// started, taking its notification down. Harmless when none is running.
     #[cfg(feature = "foreground-service")]
-    pub fn stop_foreground(&mut self) -> Result<(), String> {
+    pub fn stop_foreground(&self) -> Result<(), String> {
+        #[cfg(not(target_os = "android"))]
+        return Ok(());
+
         #[cfg(target_os = "android")]
+        check(plugin()?.call_string("stopForegroundFromRust")?)
+    }
+
+    /// The next tap, button press or foreground delivery: at once while
+    /// events are queued, oldest first, otherwise when the next one arrives.
+    /// Call it in a loop to handle them all.
+    pub async fn next_event(&self) -> Result<NotificationEvent, String> {
+        // Nothing ever arrives here: a stream with nothing in it, which a
+        // loop around it waits on rather than spins.
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        return std::future::pending().await;
+
+        #[cfg(any(target_os = "android", target_os = "ios"))]
         {
-            let plugin = self.get_plugin()?;
-            check(plugin.call_string("stopForegroundFromRust")?)
+            let plugin = plugin()?;
+            crate::notify::next("notifications", "event", || take_event(plugin)).await
         }
-
-        #[cfg(target_os = "ios")]
-        Ok(())
-    }
-
-    /// The oldest event not yet handled, or `None` when none are waiting.
-    /// Drain in a loop until it returns `None`.
-    pub fn take_event(&mut self) -> Result<Option<NotificationEvent>, String> {
-        let plugin = self.get_plugin()?;
-
-        #[cfg(target_os = "android")]
-        let reported = plugin.call_string("takeEventFromRust")?;
-
-        #[cfg(target_os = "ios")]
-        let reported = takeEventFromRust(plugin)?;
-        match reported {
-            None => Ok(None),
-            Some(_) => parse(reported, "a notification event").map(Some),
-        }
-    }
-}
-
-#[cfg(any(target_arch = "wasm32", desktop))]
-impl Notifications {
-    /// Create the inert facade.
-    pub fn new() -> Self {
-        Self
-    }
-
-    /// No-op.
-    pub fn prepare(&mut self) -> Result<(), String> {
-        Ok(())
-    }
-
-    /// Always [`PermissionState::Prompt`]: nothing here shows notifications.
-    pub fn check_permissions(&mut self) -> Result<PermissionState, String> {
-        Ok(PermissionState::Prompt)
-    }
-
-    /// No-op.
-    pub fn request_permissions(&mut self) -> Result<(), String> {
-        Ok(())
-    }
-
-    /// No-op.
-    pub fn open_settings(&mut self) -> Result<(), String> {
-        Ok(())
-    }
-
-    /// No-op: nothing is shown.
-    pub fn show(&mut self, _notification: &Notification) -> Result<(), String> {
-        Ok(())
-    }
-
-    /// Always empty.
-    pub fn pending(&mut self) -> Result<Vec<PendingNotification>, String> {
-        Ok(Vec::new())
-    }
-
-    /// No-op.
-    pub fn cancel(&mut self, _ids: &[i32]) -> Result<(), String> {
-        Ok(())
-    }
-
-    /// No-op.
-    pub fn cancel_all(&mut self) -> Result<(), String> {
-        Ok(())
-    }
-
-    /// Always empty.
-    pub fn active(&mut self) -> Result<Vec<DeliveredNotification>, String> {
-        Ok(Vec::new())
-    }
-
-    /// No-op.
-    pub fn remove_active(&mut self, _ids: &[i32]) -> Result<(), String> {
-        Ok(())
-    }
-
-    /// No-op.
-    pub fn remove_all_active(&mut self) -> Result<(), String> {
-        Ok(())
-    }
-
-    /// No-op.
-    pub fn create_channel(&mut self, _channel: &Channel) -> Result<(), String> {
-        Ok(())
-    }
-
-    /// No-op.
-    pub fn delete_channel(&mut self, _id: &str) -> Result<(), String> {
-        Ok(())
-    }
-
-    /// Always empty.
-    pub fn channels(&mut self) -> Result<Vec<Channel>, String> {
-        Ok(Vec::new())
-    }
-
-    /// No-op.
-    pub fn register_action_types(&mut self, _types: &[ActionType]) -> Result<(), String> {
-        Ok(())
-    }
-
-    /// No-op: nothing is shown and nothing is kept running.
-    #[cfg(feature = "foreground-service")]
-    pub fn start_foreground(&mut self, _notification: &Notification) -> Result<(), String> {
-        Ok(())
-    }
-
-    /// No-op.
-    #[cfg(feature = "foreground-service")]
-    pub fn stop_foreground(&mut self) -> Result<(), String> {
-        Ok(())
-    }
-
-    /// Always `None`.
-    pub fn take_event(&mut self) -> Result<Option<NotificationEvent>, String> {
-        Ok(None)
-    }
-}
-
-#[cfg(any(
-    target_arch = "wasm32",
-    target_os = "android",
-    target_os = "ios",
-    desktop
-))]
-impl Default for Notifications {
-    fn default() -> Self {
-        Self::new()
     }
 }
 

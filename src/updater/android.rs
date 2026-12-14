@@ -18,8 +18,8 @@ use super::engine::{DownloadRequest, Transport};
 use super::release::{self, Candidate, PlatformKey};
 use super::{Update, UpdaterState};
 use crate::android_bridge::AndroidPlugin;
+use crate::native::Shared;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 use std::time::Duration;
 
 /// Declared for its side effect: this is what tells `dx` to build and bundle
@@ -66,22 +66,18 @@ pub(super) enum Step {
 }
 
 /// One Kotlin object for the process: the download runs on one thread while
-/// another reads its progress, and the install status is polled on every
-/// `state()`.
-static PLUGIN: OnceLock<AndroidPlugin> = OnceLock::new();
+/// another reads its progress, and `state()` reads the install status, which
+/// the installer stores and notifies `("updater", "state")` for.
+static PLUGIN: Shared<AndroidPlugin> = Shared::new();
 
 #[cfg(feature = "updater-install")]
-static INSTALLER: OnceLock<AndroidPlugin> = OnceLock::new();
+static INSTALLER: Shared<AndroidPlugin> = Shared::new();
 
 fn shared(
-    cell: &'static OnceLock<AndroidPlugin>,
+    cell: &'static Shared<AndroidPlugin>,
     class: &str,
 ) -> Result<&'static AndroidPlugin, String> {
-    if let Some(plugin) = cell.get() {
-        return Ok(plugin);
-    }
-    let built = AndroidPlugin::new(class)?;
-    Ok(cell.get_or_init(|| built))
+    cell.get(|| AndroidPlugin::new(class))
 }
 
 pub(super) struct Native {
@@ -147,8 +143,8 @@ impl Native {
         install_apk(file)
     }
 
-    /// Where the system installer has got. Success never reports: Android
-    /// stops this process to replace it.
+    /// Where the system installer has got, as it last told the Kotlin side.
+    /// Success never reports: Android stops this process to replace it.
     pub(super) fn install_progress(update: &Update) -> Option<UpdaterState> {
         install_status(update)
     }

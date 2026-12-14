@@ -17,7 +17,7 @@ flag. Part of the g3 stack; g3-route-transitions' `native-back` builds on the
 
 | Piece | Version | Reference |
 | --- | --- | --- |
-| Dioxus | `=0.8.0-alpha.3`, from the [Gateway3B fork](https://github.com/Gateway3B/dioxus) via `[patch.crates-io]` | The fork's `G3-PATCHES.md`, [dioxuslabs.com/learn/0.7](https://dioxuslabs.com/learn/0.7/), and g3-stack's `docs/dioxus/patterns.md` |
+| Dioxus | `=0.8.0-alpha.4`, from the [Gateway3B fork](https://github.com/Gateway3B/dioxus) via `[patch.crates-io]` | The fork's `G3-PATCHES.md`, [dioxuslabs.com/learn/0.7](https://dioxuslabs.com/learn/0.7/), and g3-stack's `docs/dioxus/patterns.md` |
 | Android | Kotlin, one Gradle module per plugin | `src/android/<plugin>/` |
 | iOS / macOS | Swift package | `src/ios/` |
 | Rust | edition 2024 | `rust-toolchain.toml` |
@@ -88,6 +88,16 @@ If you could not do one of these, say which and why.
   (a `prepare`, a listener, a window flag) goes through `keep_unit` or
   `keep_unit_bool` so the rebuilt plugin gets it too.
 
+### Results from native code
+
+- **Nothing polls.** Kotlin and Swift notify Rust when they store a result,
+  and the Rust side awaits it: a request is an `async fn`, a stream is
+  `async fn next_…()`. The contract, and how each side does it, is
+  [docs/callbacks.md](docs/callbacks.md); geolocation is the reference.
+- Every completion notifies, failures included, after the value is stored.
+- Handles are `Copy` with `&self` methods, over one native object per process
+  (`crate::native::Shared`).
+
 ### Apps and hydration
 
 - `NativePluginsProvider` renders only its children on every target and
@@ -103,7 +113,7 @@ If you could not do one of these, say which and why.
 - Hooks run unconditionally, before any early return; `use_effect` keeps its
   first closure.
 - No `use_reactive!`. Never hold a signal borrow across `.await`.
-- Pin `dioxus*` and `manganis` `=0.8.0-alpha.3`, from the fork via
+- Pin `dioxus*` and `manganis` `=0.8.0-alpha.4`, from the fork via
   `[patch.crates-io]` in both `Cargo.toml` and `testbed/Cargo.toml` (the test
   bed is its own workspace). They must match the fork's `dx`. Local builds
   point at sibling checkouts through `Projects/.cargo/config.toml`, outside

@@ -33,146 +33,224 @@ unsafe extern "Swift" {
     pub fn shareFromRust(this: &ClipboardPlugin, text: String) -> String;
 }
 
-#[cfg(any(target_os = "android", target_os = "ios"))]
-/// Access to the system clipboard and native share sheet.
-pub struct Clipboard {
-    plugin: Option<ClipboardHandle>,
-}
-
-#[cfg(desktop)]
-/// Access to the system clipboard, and on Windows its share sheet.
-pub struct Clipboard {
-    // Opened on first use rather than here: a server has no clipboard to
-    // open. On Linux the copied text is served from this process for as long
-    // as the handle lives, so it is kept, not reopened for each copy.
-    system: Option<arboard::Clipboard>,
-    #[cfg(windows)]
-    share_sheet: windows_share::ShareSheet,
-}
-
-#[cfg(target_arch = "wasm32")]
-/// Access to the browser clipboard and Web Share APIs.
+/// The system clipboard and share sheet.
+///
+/// Copying and sharing are `async fn`s because the browser's Clipboard and Web
+/// Share APIs answer with a promise, and a refusal (no permission, no user
+/// gesture, a dismissed sheet) only shows up when it settles. Everywhere else
+/// they finish on the first poll.
+///
+/// ```rust,ignore
+/// let clipboard = use_context::<NativePlugins>().clipboard;
+/// spawn(async move {
+///     if clipboard.has_share_sheet() {
+///         clipboard.share(text).await?;
+///     } else {
+///         clipboard.copy_to_clipboard(text).await?;
+///         // say "Link copied"
+///     }
+///     Ok::<_, String>(())
+/// });
+/// ```
+///
+/// Android and iOS use their own clipboard and share sheet. Desktop copies on
+/// Windows, macOS and Linux, and shares through Windows' Share sheet; macOS and
+/// Linux have no sheet here, so `share` copies. A hosted page uses its host's.
+#[derive(Debug, Clone, Copy, Default)]
 pub struct Clipboard;
 
 #[cfg(any(target_os = "android", target_os = "ios"))]
-impl Clipboard {
-    /// A handle that opens the platform plugin on first use. Public so code
-    /// outside a component (a `#[host]` function in a hosted app) can hold one;
-    /// in components, use [`crate::NativePlugins`].
-    pub fn new() -> Self {
-        Self { plugin: None }
-    }
+static PLUGIN: crate::native::Shared<ClipboardHandle> = crate::native::Shared::new();
 
-    fn get_plugin(&mut self) -> Result<&ClipboardHandle, String> {
-        if self.plugin.is_none() {
-            #[cfg(target_os = "android")]
-            let created = ClipboardHandle::new(CLIPBOARD_CLASS)?;
-
-            #[cfg(target_os = "ios")]
-            let created = ClipboardPlugin::new()
-                .map_err(|error| format!("Failed to create ClipboardPlugin: {error:?}"))?;
-            self.plugin = Some(created);
-        }
-        Ok(self.plugin.as_ref().unwrap())
-    }
-
-    /// Copies `text` to the system clipboard.
-    pub fn copy_to_clipboard(&mut self, text: String) -> Result<(), String> {
-        let plugin = self.get_plugin()?;
-
+#[cfg(any(target_os = "android", target_os = "ios"))]
+fn plugin() -> Result<&'static ClipboardHandle, String> {
+    PLUGIN.get(|| {
         #[cfg(target_os = "android")]
-        {
-            plugin.call_unit_str("copyToClipboardFromRust", &text)?;
-            return Ok(());
-        }
+        return ClipboardHandle::new(CLIPBOARD_CLASS);
 
         #[cfg(target_os = "ios")]
-        {
-            _ = copyToClipboardFromRust(plugin, text)?;
-            return Ok(());
-        }
-
-        #[allow(
-            unreachable_code,
-            reason = "Platform-specific early returns share one cross-platform fallback."
-        )]
-        {
-            Ok(())
-        }
-    }
-
-    /// Opens the platform share sheet with `text`.
-    pub fn share(&mut self, text: String) -> Result<(), String> {
-        let plugin = self.get_plugin()?;
-
-        #[cfg(target_os = "android")]
-        {
-            plugin.call_unit_str("shareFromRust", &text)?;
-            return Ok(());
-        }
-
-        #[cfg(target_os = "ios")]
-        {
-            _ = shareFromRust(plugin, text)?;
-            return Ok(());
-        }
-
-        #[allow(
-            unreachable_code,
-            reason = "Platform-specific early returns share one cross-platform fallback."
-        )]
-        {
-            Ok(())
-        }
-    }
-
-    /// Always true: both phones have a share sheet.
-    pub fn has_share_sheet(&self) -> bool {
-        true
-    }
+        ClipboardPlugin::new()
+            .map_err(|error| format!("Failed to create ClipboardPlugin: {error:?}"))
+    })
 }
 
+// Opened on first use rather than at startup: a server has no clipboard to
+// open. On Linux the copied text is served from this process for as long as
+// the clipboard object lives, so it is kept for the life of the process, not
+// reopened for each copy.
 #[cfg(desktop)]
+static SYSTEM: std::sync::Mutex<Option<arboard::Clipboard>> = std::sync::Mutex::new(None);
+
 impl Clipboard {
-    /// A handle that opens the platform plugin on first use. Public so code
-    /// outside a component (a `#[host]` function in a hosted app) can hold one;
-    /// in components, use [`crate::NativePlugins`].
-    pub fn new() -> Self {
-        Self {
-            system: None,
-            #[cfg(windows)]
-            share_sheet: windows_share::ShareSheet::default(),
+    /// A handle on the process-wide clipboard. Public so code outside a
+    /// component (a `#[host]` function in a hosted app) can hold one; in
+    /// components, use [`crate::NativePlugins`].
+    pub const fn new() -> Self {
+        Self
+    }
+
+    /// Copies `text` to the system clipboard. On the web, an error if the
+    /// browser refuses (no permission, or not in answer to a user gesture).
+    pub async fn copy_to_clipboard(&self, text: String) -> Result<(), String> {
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        {
+            let plugin = plugin()?;
+            #[cfg(target_os = "android")]
+            plugin.call_unit_str("copyToClipboardFromRust", &text)?;
+            #[cfg(target_os = "ios")]
+            copyToClipboardFromRust(plugin, text)?;
+            Ok(())
+        }
+
+        #[cfg(desktop)]
+        {
+            let mut system = SYSTEM
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if system.is_none() {
+                let opened = arboard::Clipboard::new()
+                    .map_err(|error| format!("The clipboard is not available: {error}"))?;
+                *system = Some(opened);
+            }
+            system
+                .as_mut()
+                .expect("opened above")
+                .set_text(text)
+                .map_err(|error| format!("Unable to write to the clipboard: {error}"))
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::forward_to_host!("clipboard", "copy", { "text": text });
+            #[allow(unreachable_code, reason = "A hosted page has already returned.")]
+            web::copy(text).await
         }
     }
 
-    /// Copies `text` to the system clipboard.
-    pub fn copy_to_clipboard(&mut self, text: String) -> Result<(), String> {
-        if self.system.is_none() {
-            let opened = arboard::Clipboard::new()
-                .map_err(|error| format!("The clipboard is not available: {error}"))?;
-            self.system = Some(opened);
+    /// Opens the platform share sheet with `text`, or copies it where there is
+    /// none: see [`Self::has_share_sheet`]. On the web, an error if the browser
+    /// refuses or the user dismisses the sheet.
+    pub async fn share(&self, text: String) -> Result<(), String> {
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        {
+            let plugin = plugin()?;
+            #[cfg(target_os = "android")]
+            plugin.call_unit_str("shareFromRust", &text)?;
+            #[cfg(target_os = "ios")]
+            shareFromRust(plugin, text)?;
+            Ok(())
         }
-        self.system
-            .as_mut()
-            .expect("opened above")
-            .set_text(text)
-            .map_err(|error| format!("Unable to write to the clipboard: {error}"))
-    }
 
-    /// Opens Windows' share sheet for the app's window. macOS and Linux have
-    /// none here, so `text` is copied instead: see [`Self::has_share_sheet`].
-    pub fn share(&mut self, text: String) -> Result<(), String> {
-        #[cfg(windows)]
-        return self.share_sheet.show(text);
+        #[cfg(all(desktop, windows))]
+        {
+            windows_share::show(text)
+        }
 
-        #[cfg(not(windows))]
-        self.copy_to_clipboard(text)
+        #[cfg(all(desktop, not(windows)))]
+        {
+            self.copy_to_clipboard(text).await
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::forward_to_host!("clipboard", "share", { "text": text });
+            #[allow(unreachable_code, reason = "A hosted page has already returned.")]
+            web::share(text).await
+        }
     }
 
     /// Whether [`Self::share`] opens a share sheet rather than copying, so an
-    /// app can say "copied" when it did not share.
+    /// app can say "copied" when it did not share. True on both phones, in a
+    /// hosted page, on Windows, and in a browser with the Web Share API
+    /// (desktop Firefox, for one, has none).
     pub fn has_share_sheet(&self) -> bool {
-        cfg!(windows)
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        return true;
+
+        #[cfg(desktop)]
+        return cfg!(windows);
+
+        #[cfg(target_arch = "wasm32")]
+        {
+            if cfg!(feature = "hosted-page") {
+                return true;
+            }
+            web_sys::window()
+                .and_then(|window| js_sys::Reflect::get(&window.navigator(), &"share".into()).ok())
+                .is_some_and(|share| share.is_function())
+        }
+    }
+}
+
+/// The browser's Clipboard and Web Share APIs, awaited: both answer with a
+/// promise, and only its rejection says the browser refused.
+#[cfg(target_arch = "wasm32")]
+mod web {
+    use wasm_bindgen::{JsCast, JsValue};
+
+    pub(super) async fn copy(text: String) -> Result<(), String> {
+        let navigator = web_sys::window()
+            .ok_or_else(|| "Window is not available".to_string())?
+            .navigator();
+        // Missing outside a secure context (plain http), not merely refused.
+        let clipboard = js_sys::Reflect::get(&navigator, &"clipboard".into())
+            .ok()
+            .filter(|clipboard| !clipboard.is_undefined())
+            .ok_or_else(|| "Clipboard API is not available".to_string())?;
+        let write_text = js_sys::Reflect::get(&clipboard, &"writeText".into())
+            .map_err(|_| "Clipboard writeText API is not available".to_string())?
+            .dyn_into::<js_sys::Function>()
+            .map_err(|_| "Clipboard writeText API is not callable".to_string())?;
+        let promise = write_text
+            .call1(&clipboard, &text.into())
+            .map_err(|error| refused("Unable to write to the clipboard", &error))?;
+        settled(promise, "Unable to write to the clipboard").await
+    }
+
+    /// Falls back to copying where the browser has no Web Share API.
+    pub(super) async fn share(text: String) -> Result<(), String> {
+        let navigator = web_sys::window()
+            .ok_or_else(|| "Window is not available".to_string())?
+            .navigator();
+        let share = js_sys::Reflect::get(&navigator, &"share".into())
+            .ok()
+            .and_then(|share| share.dyn_into::<js_sys::Function>().ok());
+        let Some(share) = share else {
+            return copy(text).await;
+        };
+        let share_data = js_sys::Object::new();
+        js_sys::Reflect::set(&share_data, &"title".into(), &"Share".into())
+            .map_err(|_| "Unable to prepare share title".to_string())?;
+        js_sys::Reflect::set(&share_data, &"text".into(), &text.into())
+            .map_err(|_| "Unable to prepare share text".to_string())?;
+        let promise = share
+            .call1(&navigator, &share_data)
+            .map_err(|error| refused("Unable to open the share sheet", &error))?;
+        // A dismissed sheet rejects with AbortError, which reads as a refusal
+        // too: nothing was shared.
+        settled(promise, "Unable to share").await
+    }
+
+    async fn settled(promise: JsValue, failed: &str) -> Result<(), String> {
+        let promise = promise
+            .dyn_into::<js_sys::Promise>()
+            .map_err(|_| format!("{failed}: the browser returned no promise"))?;
+        wasm_bindgen_futures::JsFuture::from(promise)
+            .await
+            .map(|_| ())
+            .map_err(|error| refused(failed, &error))
+    }
+
+    /// The DOMException's name (`NotAllowedError`, `AbortError`) says why,
+    /// where the browser gives one.
+    fn refused(failed: &str, error: &JsValue) -> String {
+        let name = js_sys::Reflect::get(error, &"name".into())
+            .ok()
+            .and_then(|name| name.as_string());
+        match name {
+            Some(name) => format!("{failed}: {name}"),
+            None => failed.to_string(),
+        }
     }
 }
 
@@ -189,6 +267,18 @@ mod windows_share {
         Win32::UI::{Input::KeyboardAndMouse::GetActiveWindow, Shell::IDataTransferManagerInterop},
         core::{HSTRING, Ref, factory},
     };
+
+    thread_local! {
+        /// Per thread, because the sheet belongs to a window and a window to
+        /// the thread that made it; the registered handler is a WinRT object
+        /// that stays on that thread too.
+        pub(super) static SHEET: std::cell::RefCell<ShareSheet> = std::cell::RefCell::default();
+    }
+
+    /// Opens the sheet for the calling thread's active window.
+    pub(super) fn show(text: String) -> Result<(), String> {
+        SHEET.with_borrow_mut(|sheet| sheet.show(text))
+    }
 
     #[derive(Default)]
     pub(super) struct ShareSheet {
@@ -241,84 +331,19 @@ mod windows_share {
     }
 }
 
-#[cfg(target_arch = "wasm32")]
-impl Clipboard {
-    /// A handle that opens the platform plugin on first use. Public so code
-    /// outside a component (a `#[host]` function in a hosted app) can hold one;
-    /// in components, use [`crate::NativePlugins`].
-    pub fn new() -> Self {
-        Self
-    }
-
-    /// Copies `text` with the browser Clipboard API, or in a hosted page with
-    /// the host's clipboard.
-    pub fn copy_to_clipboard(&mut self, text: String) -> Result<(), String> {
-        crate::forward_to_host!("clipboard", "copy", { "text": text });
-        #[allow(unreachable_code, reason = "A hosted page has already returned.")]
-        let window = web_sys::window().ok_or_else(|| "Window is not available".to_string())?;
-        let navigator = window.navigator();
-        let clipboard = js_sys::Reflect::get(&navigator, &"clipboard".into())
-            .map_err(|_| "Clipboard API is not available".to_string())?;
-        let write_text = js_sys::Reflect::get(&clipboard, &"writeText".into())
-            .map_err(|_| "Clipboard writeText API is not available".to_string())?
-            .dyn_into::<js_sys::Function>()
-            .map_err(|_| "Clipboard writeText API is not callable".to_string())?;
-        write_text
-            .call1(&clipboard, &text.into())
-            .map_err(|_| "Unable to write to clipboard".to_string())?;
-        Ok(())
-    }
-
-    /// Shares `text` with the Web Share API, falling back to copying it. A
-    /// hosted page opens the host's share sheet.
-    pub fn share(&mut self, text: String) -> Result<(), String> {
-        crate::forward_to_host!("clipboard", "share", { "text": text });
-        #[allow(unreachable_code, reason = "A hosted page has already returned.")]
-        let window = web_sys::window().ok_or_else(|| "Window is not available".to_string())?;
-        let navigator = window.navigator();
-        let share = js_sys::Reflect::get(&navigator, &"share".into())
-            .map_err(|_| "Web Share API is not available".to_string())?
-            .dyn_into::<js_sys::Function>()
-            .map_err(|_| "Web Share API is not callable".to_string());
-        let Ok(share) = share else {
-            return self.copy_to_clipboard(text);
-        };
-        let share_data = js_sys::Object::new();
-        js_sys::Reflect::set(&share_data, &"title".into(), &"Share".into())
-            .map_err(|_| "Unable to prepare share title".to_string())?;
-        js_sys::Reflect::set(&share_data, &"text".into(), &text.into())
-            .map_err(|_| "Unable to prepare share text".to_string())?;
-        share
-            .call1(&navigator, &share_data)
-            .map_err(|_| "Unable to open share sheet".to_string())?;
-        Ok(())
-    }
-
-    /// Whether the browser has the Web Share API, without which
-    /// [`Self::share`] copies instead. Desktop Firefox, for one, has none.
-    pub fn has_share_sheet(&self) -> bool {
-        if cfg!(feature = "hosted-page") {
-            return true;
-        }
-        web_sys::window()
-            .and_then(|window| js_sys::Reflect::get(&window.navigator(), &"share".into()).ok())
-            .is_some_and(|share| share.is_function())
-    }
-}
-
-#[cfg(target_arch = "wasm32")]
-use wasm_bindgen::JsCast;
-
-impl Default for Clipboard {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 #[cfg(test)]
 #[cfg(desktop)]
 mod tests {
     use super::Clipboard;
+
+    /// Desktop calls finish on their first poll, so a test needs no executor.
+    fn now<F: std::future::Future>(future: F) -> F::Output {
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        match std::pin::pin!(future).poll(&mut context) {
+            std::task::Poll::Ready(output) => output,
+            std::task::Poll::Pending => panic!("a desktop clipboard call waited"),
+        }
+    }
 
     /// Touches the real clipboard, so it is opt-in:
     /// `cargo test --features clipboard -- --ignored clipboard::tests`.
@@ -328,9 +353,9 @@ mod tests {
         let mut reader = arboard::Clipboard::new().expect("a desktop session has a clipboard");
         let before = reader.get_text().ok();
 
-        let mut clipboard = Clipboard::new();
+        let clipboard = Clipboard::new();
         let text = "g3-native-plugins clipboard test".to_string();
-        clipboard.copy_to_clipboard(text.clone()).expect("copied");
+        now(clipboard.copy_to_clipboard(text.clone())).expect("copied");
         assert_eq!(reader.get_text().expect("readable"), text);
 
         if let Some(before) = before {
@@ -427,8 +452,8 @@ mod tests {
                 "the test window could not take the foreground; run it from a terminal on the desktop",
             );
 
-            let mut clipboard = Clipboard::new();
-            let shared = clipboard.share("A video\nhttps://youtu.be/dQw4w9WgXcQ".to_string());
+            let clipboard = Clipboard::new();
+            let shared = now(clipboard.share("A video\nhttps://youtu.be/dQw4w9WgXcQ".to_string()));
 
             // The sheet asks for its data through the message loop.
             let until = Instant::now() + Duration::from_secs(8);
@@ -444,10 +469,8 @@ mod tests {
             shared.expect("the share sheet opened");
             // Windows asks for the data only once the sheet is on screen.
             assert!(
-                clipboard
-                    .share_sheet
-                    .answered
-                    .load(std::sync::atomic::Ordering::SeqCst),
+                super::windows_share::SHEET
+                    .with_borrow(|sheet| sheet.answered.load(std::sync::atomic::Ordering::SeqCst)),
                 "the sheet never asked for the text",
             );
         }

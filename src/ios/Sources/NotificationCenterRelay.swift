@@ -50,20 +50,25 @@ final class NotificationCenterRelay: NSObject, UNUserNotificationCenterDelegate 
         return text
     }
 
+    /// Queue a local event, then tell Rust (`docs/callbacks.md`), which reads
+    /// it with `takeLocal`. Before Rust is listening the event just waits.
     static func enqueueLocal(_ event: [String: Any]) {
         guard let text = encode(event) else { return }
         lock.lock()
-        defer { lock.unlock() }
         localEvents.append(text)
         if localEvents.count > limit { localEvents.removeFirst() }
+        lock.unlock()
+        RustNotify.send("notifications", "event")
     }
 
+    /// The same for the push plugin's queue, read with `takePush`.
     static func enqueuePush(_ event: [String: Any]) {
         guard let text = encode(event) else { return }
         lock.lock()
-        defer { lock.unlock() }
         pushEvents.append(text)
         if pushEvents.count > limit { pushEvents.removeFirst() }
+        lock.unlock()
+        RustNotify.send("push_notifications", "event")
     }
 
     static func takeLocal() -> String? {

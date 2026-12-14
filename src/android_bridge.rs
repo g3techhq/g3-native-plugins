@@ -348,9 +348,10 @@ impl Built {
             .and_then(|value| value.l())
             .map_err(|error| format!("Failed to load {class_name}: {error}"))?;
         let class = JClass::from(class_object);
+        register_notify(env, &class);
         let instance = env
             .new_object(
-                class,
+                &class,
                 "(Landroid/app/Activity;)V",
                 &[JValue::Object(activity)],
             )
@@ -362,6 +363,22 @@ impl Built {
             .new_global_ref(activity)
             .map_err(|error| format!("Failed to retain the Activity: {error}"))?;
         Ok(Self { activity, instance })
+    }
+}
+
+/// Bind Kotlin's `notifyRust(plugin, kind)` to Rust on `class`, for a plugin
+/// that tells Rust when a result is ready (`docs/callbacks.md`). Through
+/// `RegisterNatives` rather than an exported `Java_…` symbol, so it depends on
+/// neither the class's name nor which loader found it. A class without the
+/// method is left alone.
+fn register_notify(env: &mut JNIEnv<'_>, class: &JClass<'_>) {
+    let method = jni::NativeMethod {
+        name: "notifyRust".into(),
+        sig: "(Ljava/lang/String;Ljava/lang/String;)V".into(),
+        fn_ptr: crate::notify::from_kotlin as *mut std::ffi::c_void,
+    };
+    if env.register_native_methods(class, &[method]).is_err() {
+        let _ = take_exception(env);
     }
 }
 

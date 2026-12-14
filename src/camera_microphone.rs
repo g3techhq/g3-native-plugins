@@ -35,6 +35,8 @@ unsafe extern "Swift" {
     pub fn openSettingsFromRust(this: &CameraMicrophonePlugin);
 
     pub fn setCapturingFromRust(this: &CameraMicrophonePlugin, capturing: bool);
+
+    pub fn setNotifyFromRust(this: &CameraMicrophonePlugin, address: u64);
 }
 
 /// Whether the app may use the camera and the microphone.
@@ -76,125 +78,133 @@ pub struct CapturePermissions {
 /// microphone = { description = "Talk to your partner" }
 /// ```
 ///
-/// ```rust,ignore
-/// let mut plugins = use_context::<NativePlugins>();
+/// A prompt is answered whenever the user gets to it, so the requests are
+/// `async fn`s: the native side tells Rust when the answer is in
+/// (`docs/callbacks.md`), and the future wakes then with the new state.
 ///
-/// // Ask before the page calls getUserMedia, so a refusal is not a dead end.
-/// let state = plugins.camera_microphone.write().check_permissions()?;
-/// match state.camera {
-///     PermissionState::Prompt | PermissionState::PromptWithRationale => {
-///         plugins.camera_microphone.write().request_camera()?;
-///     }
-///     PermissionState::Denied => {
+/// ```rust,ignore
+/// let capture = use_context::<NativePlugins>().camera_microphone;
+/// spawn(async move {
+///     // Ask before the page calls getUserMedia, so a refusal is not a dead end.
+///     let state = match capture.check_permissions()?.camera {
+///         PermissionState::Prompt | PermissionState::PromptWithRationale => {
+///             capture.request_camera().await?.camera
+///         }
+///         state => state,
+///     };
+///     if state == PermissionState::Denied {
 ///         // Only Settings can undo this.
-///         plugins.camera_microphone.write().open_settings()?;
+///         capture.open_settings()?;
 ///     }
-///     PermissionState::Granted => { /* start the stream from JS */ }
-/// }
+///     Ok::<_, String>(())
+/// });
 /// ```
 ///
-/// Prompting is asynchronous and its answer arrives on a callback a library
-/// cannot hook, so poll
-/// [`check_permissions`](CameraMicrophone::check_permissions) for the result,
-/// the same as [`crate::Geolocation`].
-///
 /// The web build is inert: a browser page already has the Permissions API and
-/// its own prompt. Desktop is inert too.
-#[cfg(any(target_os = "android", target_os = "ios"))]
-pub struct CameraMicrophone {
-    plugin: Option<CameraMicrophoneHandle>,
-}
-
-/// The inert capture-permission facade: see the native [`CameraMicrophone`].
-#[cfg(any(target_arch = "wasm32", desktop))]
+/// its own prompt. Desktop is inert too. There every state reads
+/// [`PermissionState::Prompt`] and a request answers with that at once.
+#[derive(Debug, Clone, Copy, Default)]
 pub struct CameraMicrophone;
 
 #[cfg(any(target_os = "android", target_os = "ios"))]
-impl CameraMicrophone {
-    /// A handle that opens the platform plugin on first use. Public so code
-    /// outside a component (a `#[host]` function in a hosted app) can hold one;
-    /// in components, use [`crate::NativePlugins`].
-    pub fn new() -> Self {
-        Self { plugin: None }
-    }
+static PLUGIN: crate::native::Shared<CameraMicrophoneHandle> = crate::native::Shared::new();
 
-    fn get_plugin(&mut self) -> Result<&CameraMicrophoneHandle, String> {
-        if self.plugin.is_none() {
-            #[cfg(target_os = "android")]
-            let created = CameraMicrophoneHandle::new(CAMERA_MICROPHONE_CLASS)?;
+#[cfg(any(target_os = "android", target_os = "ios"))]
+fn plugin() -> Result<&'static CameraMicrophoneHandle, String> {
+    PLUGIN.get(|| {
+        #[cfg(target_os = "android")]
+        return CameraMicrophoneHandle::new(CAMERA_MICROPHONE_CLASS);
 
-            #[cfg(target_os = "ios")]
+        #[cfg(target_os = "ios")]
+        {
             let created = CameraMicrophonePlugin::new()
                 .map_err(|error| format!("Failed to create CameraMicrophonePlugin: {error:?}"))?;
-            self.plugin = Some(created);
+            setNotifyFromRust(&created, crate::notify::swift_address())?;
+            Ok(created)
         }
-        Ok(self.plugin.as_ref().unwrap())
+    })
+}
+
+/// Which prompt a request raises.
+#[cfg(any(target_os = "android", target_os = "ios"))]
+#[derive(Clone, Copy)]
+enum Prompt {
+    Camera,
+    Microphone,
+}
+
+impl CameraMicrophone {
+    /// A handle on the process-wide plugin, which is made on first use.
+    pub const fn new() -> Self {
+        Self
     }
 
     /// Construct the native plugin without asking for anything yet.
-    pub fn prepare(&mut self) -> Result<(), String> {
-        self.get_plugin()?;
+    pub fn prepare(&self) -> Result<(), String> {
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        plugin()?;
         Ok(())
     }
 
-    /// What the app is allowed to capture right now.
-    ///
-    /// Cheap on both platforms, so this is the thing to poll after a request
-    /// rather than waiting on a callback.
-    pub fn check_permissions(&mut self) -> Result<CapturePermissions, String> {
-        let plugin = self.get_plugin()?;
+    /// What the app is allowed to capture right now. Cheap: it asks the
+    /// platform, which answers at once.
+    pub fn check_permissions(&self) -> Result<CapturePermissions, String> {
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        return Ok(CapturePermissions::default());
 
-        #[cfg(target_os = "android")]
-        let reported = plugin.call_string("checkPermissionsFromRust")?;
-
-        #[cfg(target_os = "ios")]
-        let reported = checkPermissionsFromRust(plugin)?;
-        let json = reported.ok_or_else(|| "Capture permissions were not reported".to_string())?;
-        serde_json::from_str(&json)
-            .map_err(|error| format!("Failed to read capture permissions: {error}"))
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        {
+            let plugin = plugin()?;
+            #[cfg(target_os = "android")]
+            let reported = plugin.call_string("checkPermissionsFromRust")?;
+            #[cfg(target_os = "ios")]
+            let reported = checkPermissionsFromRust(plugin)?;
+            let json =
+                reported.ok_or_else(|| "Capture permissions were not reported".to_string())?;
+            serde_json::from_str(&json)
+                .map_err(|error| format!("Failed to read capture permissions: {error}"))
+        }
     }
 
-    /// Show the system camera prompt.
+    /// Show the system camera prompt, and return the state once the user has
+    /// answered.
     ///
-    /// Does nothing once the state is [`PermissionState::Denied`]: neither
-    /// platform will show the dialog again. Send the user to
-    /// [`open_settings`](CameraMicrophone::open_settings) instead.
-    pub fn request_camera(&mut self) -> Result<(), String> {
-        let plugin = self.get_plugin()?;
+    /// When there is nothing to ask this answers at once with the state as it
+    /// is: already granted, or [`PermissionState::Denied`], after which
+    /// neither platform shows the dialog again. Send the user to
+    /// [`open_settings`](CameraMicrophone::open_settings) then.
+    pub async fn request_camera(&self) -> Result<CapturePermissions, String> {
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        return self.ask(Prompt::Camera).await;
 
-        #[cfg(target_os = "android")]
-        plugin.call_unit("requestCameraFromRust")?;
-
-        #[cfg(target_os = "ios")]
-        requestCameraFromRust(plugin)?;
-        Ok(())
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        self.check_permissions()
     }
 
-    /// Show the system microphone prompt. Same caveat as
+    /// Show the system microphone prompt, and return the state once the user
+    /// has answered. Same caveat as
     /// [`request_camera`](CameraMicrophone::request_camera).
-    pub fn request_microphone(&mut self) -> Result<(), String> {
-        let plugin = self.get_plugin()?;
+    pub async fn request_microphone(&self) -> Result<CapturePermissions, String> {
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        return self.ask(Prompt::Microphone).await;
 
-        #[cfg(target_os = "android")]
-        plugin.call_unit("requestMicrophoneFromRust")?;
-
-        #[cfg(target_os = "ios")]
-        requestMicrophoneFromRust(plugin)?;
-        Ok(())
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        self.check_permissions()
     }
 
     /// Open this app's page in the Settings app.
     ///
     /// The only way back from a permanent refusal, and not reachable from the
     /// page. Leaves the app, so ask before calling it.
-    pub fn open_settings(&mut self) -> Result<(), String> {
-        let plugin = self.get_plugin()?;
-
-        #[cfg(target_os = "android")]
-        plugin.call_unit("openSettingsFromRust")?;
-
-        #[cfg(target_os = "ios")]
-        openSettingsFromRust(plugin)?;
+    pub fn open_settings(&self) -> Result<(), String> {
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        {
+            let plugin = plugin()?;
+            #[cfg(target_os = "android")]
+            plugin.call_unit("openSettingsFromRust")?;
+            #[cfg(target_os = "ios")]
+            openSettingsFromRust(plugin)?;
+        }
         Ok(())
     }
 
@@ -209,61 +219,82 @@ impl CameraMicrophone {
     /// A no-op on Android, which has no such notion, and unnecessary on iOS for
     /// an app that only captures — WebKit configures the session itself when
     /// nothing else has claimed it.
-    pub fn set_capturing(&mut self, capturing: bool) -> Result<(), String> {
-        let plugin = self.get_plugin()?;
-
-        #[cfg(target_os = "android")]
-        plugin.call_unit_bool("setCapturingFromRust", capturing)?;
-
-        #[cfg(target_os = "ios")]
-        setCapturingFromRust(plugin, capturing)?;
-        Ok(())
-    }
-}
-
-#[cfg(any(target_arch = "wasm32", desktop))]
-impl CameraMicrophone {
-    /// A handle that opens the platform plugin on first use. Public so code
-    /// outside a component (a `#[host]` function in a hosted app) can hold one;
-    /// in components, use [`crate::NativePlugins`].
-    pub fn new() -> Self {
-        Self
-    }
-
-    /// No-op: nothing native to construct on these targets.
-    pub fn prepare(&mut self) -> Result<(), String> {
+    pub fn set_capturing(&self, capturing: bool) -> Result<(), String> {
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        {
+            let plugin = plugin()?;
+            #[cfg(target_os = "android")]
+            plugin.call_unit_bool("setCapturingFromRust", capturing)?;
+            #[cfg(target_os = "ios")]
+            setCapturingFromRust(plugin, capturing)?;
+        }
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        let _ = capturing;
         Ok(())
     }
 
-    /// Always [`PermissionState::Prompt`]: on the web the browser owns this,
-    /// and the Permissions API is already available to the page.
-    pub fn check_permissions(&mut self) -> Result<CapturePermissions, String> {
-        Ok(CapturePermissions::default())
-    }
+    /// Raise one prompt and wait for its answer.
+    ///
+    /// One prompt at a time, process-wide. Both answers notify the same
+    /// `("camera_microphone", "permissions")`, so two prompts in flight would
+    /// each wake on the other's answer; and Android answers a second request
+    /// made while a dialog is open with an empty result at once, which would
+    /// read as the user dismissing a dialog they have not seen yet. A request
+    /// made during another waits for it, then asks.
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    async fn ask(&self, prompt: Prompt) -> Result<CapturePermissions, String> {
+        use std::sync::atomic::{AtomicBool, Ordering};
 
-    /// No-op: `getUserMedia` raises the browser's own prompt.
-    pub fn request_camera(&mut self) -> Result<(), String> {
-        Ok(())
-    }
+        static ASKING: AtomicBool = AtomicBool::new(false);
 
-    /// No-op: `getUserMedia` raises the browser's own prompt.
-    pub fn request_microphone(&mut self) -> Result<(), String> {
-        Ok(())
-    }
+        /// Lets the next request in, however this one ends (answered, failed,
+        /// or its future dropped).
+        struct Turn;
 
-    /// No-op: there is no app settings page to open.
-    pub fn open_settings(&mut self) -> Result<(), String> {
-        Ok(())
-    }
+        impl Drop for Turn {
+            fn drop(&mut self) {
+                ASKING.store(false, Ordering::SeqCst);
+                crate::notify::wake("camera_microphone", "permissions");
+            }
+        }
 
-    /// No-op: no audio session to rearrange.
-    pub fn set_capturing(&mut self, _capturing: bool) -> Result<(), String> {
-        Ok(())
-    }
-}
+        let _turn = loop {
+            let mut finished = crate::notify::listen("camera_microphone", "permissions");
+            if ASKING
+                .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
+            {
+                break Turn;
+            }
+            finished.changed().await;
+        };
 
-impl Default for CameraMicrophone {
-    fn default() -> Self {
-        Self::new()
+        // Checked after taking the turn, so a request that waited sees the
+        // answer the one before it got, and does not ask again.
+        let current = self.check_permissions()?;
+        let state = match prompt {
+            Prompt::Camera => &current.camera,
+            Prompt::Microphone => &current.microphone,
+        };
+        if !matches!(
+            state,
+            PermissionState::Prompt | PermissionState::PromptWithRationale
+        ) {
+            return Ok(current);
+        }
+        let mut answered = crate::notify::listen("camera_microphone", "permissions");
+        let plugin = plugin()?;
+        match prompt {
+            #[cfg(target_os = "android")]
+            Prompt::Camera => plugin.call_unit("requestCameraFromRust")?,
+            #[cfg(target_os = "android")]
+            Prompt::Microphone => plugin.call_unit("requestMicrophoneFromRust")?,
+            #[cfg(target_os = "ios")]
+            Prompt::Camera => requestCameraFromRust(plugin)?,
+            #[cfg(target_os = "ios")]
+            Prompt::Microphone => requestMicrophoneFromRust(plugin)?,
+        }
+        answered.changed().await;
+        self.check_permissions()
     }
 }

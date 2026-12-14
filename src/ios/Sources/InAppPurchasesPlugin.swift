@@ -6,15 +6,16 @@ import StoreKit
  *
  * StoreKit 2 is `async` Swift, and an `async` function cannot be `@objc`, so
  * none of it can be called across the FFI boundary directly. Every entry point
- * here starts a `Task` and leaves the answer in a slot the Rust side polls.
- * That is not a workaround for the boundary so much as a match for the thing
- * itself: a purchase involves a sheet, a payment, and sometimes a parent's
- * approval days later, and no call can wait for that.
+ * here starts a `Task`, files the answer under the id Rust sent with the
+ * request, and tells Rust (`RustNotify`, see the crate's `docs/callbacks.md`),
+ * whose future then reads it. A purchase involves a sheet, a payment, and
+ * sometimes a parent's approval days later, and no call can wait for that.
  *
- * Ownership arrives from three places — a purchase completing, a restore, and
- * the `Transaction.updates` listener that catches everything finished outside
- * the app — and all three publish through the same slot, so the Rust side has
- * one place to read from.
+ * Ownership also arrives with no request behind it: the `Transaction.updates`
+ * listener catches everything finished outside the app. So every batch,
+ * whoever asked, is published to one entitlements slot as well, which Rust
+ * reads as a stream. A background failure has a slot of its own beside it, so
+ * neither overwrites the other before Rust reads it.
  *
  * Nothing here is trusted. `purchaseToken` carries the signed JWS for the app's
  * own server to check against Apple; the rest of an entitlement is display
@@ -27,18 +28,27 @@ import StoreKit
 @objc(InAppPurchasesPlugin)
 public class InAppPurchasesPlugin: NSObject, @unchecked Sendable {
 
+    private static let plugin = "in_app_purchases"
     private static let stateIdle = "idle"
     private static let statePurchasing = "purchasing"
 
     private let lock = NSLock()
-    private var products: String?
+    /// Answers to requests, by the id Rust sent with each.
+    private var results: [String: String] = [:]
     private var entitlements: String?
+    private var entitlementsError: String?
     private var purchasing = false
 
     private var updatesTask: Task<Void, Never>?
     /// Products already fetched, so a purchase does not have to round-trip to
     /// the store again for something the app has just shown the user.
     private var loaded: [String: Product] = [:]
+
+    /// Rust hands over the function `RustNotify` calls when a result is stored.
+    @objc
+    public func setNotifyFromRust(_ address: UInt64) {
+        RustNotify.set(address)
+    }
 
     // MARK: - Connection
 
@@ -55,43 +65,47 @@ public class InAppPurchasesPlugin: NSObject, @unchecked Sendable {
             for await update in Transaction.updates {
                 guard let self = self else { return }
                 if case .verified = update {
-                    await self.publishEntitlements()
+                    _ = await self.publishEntitlements()
                 }
             }
         }
         locked { updatesTask = task }
 
-        Task { await publishEntitlements() }
+        Task { _ = await publishEntitlements() }
     }
 
     // MARK: - Products
 
+    /// `{"request": id, "ids": [...]}`; answers on `products`.
     @objc
-    public func startProductsRequestFromRust(_ idsJson: String) {
+    public func startProductsRequestFromRust(_ requestJson: String) {
+        guard let data = requestJson.data(using: .utf8),
+              let payload = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let request = payload["request"] as? String else {
+            // Without the id there is no future to answer; Rust always sends one.
+            return
+        }
+        guard let ids = payload["ids"] as? [String] else {
+            answer(request, "products", StoreCatalogue.error("Could not read the product ids."))
+            return
+        }
+        if ids.isEmpty {
+            answer(request, "products", "[]")
+            return
+        }
         Task {
-            guard let data = idsJson.data(using: .utf8),
-                  let ids = (try? JSONSerialization.jsonObject(with: data)) as? [String] else {
-                publish(StoreCatalogue.error("Could not read the product ids."), isProducts: true)
-                return
-            }
-            if ids.isEmpty {
-                publish("[]", isProducts: true)
-                return
-            }
             do {
                 let fetched = try await Product.products(for: ids)
                 locked {
                     for product in fetched { loaded[product.id] = product }
                 }
                 let encoded = fetched.map { StoreCatalogue.product($0) }
-                publish(
-                    StoreCatalogue.json(encoded) ?? "[]",
-                    isProducts: true
-                )
+                answer(request, "products", StoreCatalogue.json(encoded) ?? "[]")
             } catch {
-                publish(
-                    StoreCatalogue.error("Could not load products: \(error.localizedDescription)"),
-                    isProducts: true
+                answer(
+                    request,
+                    "products",
+                    StoreCatalogue.error("Could not load products: \(error.localizedDescription)")
                 )
             }
         }
@@ -99,13 +113,18 @@ public class InAppPurchasesPlugin: NSObject, @unchecked Sendable {
 
     // MARK: - Purchase
 
+    /// `{"request", "productId", "offerId"}`, and `appAccountToken` for an
+    /// account purchase; answers on `purchase`.
     @objc
     public func startPurchaseFromRust(_ payloadJson: String) {
         guard let data = payloadJson.data(using: .utf8),
-              let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let productId = payload["productId"] as? String,
+              let payload = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let request = payload["request"] as? String else {
+            return
+        }
+        guard let productId = payload["productId"] as? String,
               payload["offerId"] is String else {
-            publishPurchaseError("The purchase request could not be decoded.")
+            answer(request, "purchase", StoreCatalogue.error("The purchase request could not be decoded."))
             return
         }
         let accountToken: UUID?
@@ -114,7 +133,7 @@ public class InAppPurchasesPlugin: NSObject, @unchecked Sendable {
                   let parsed = UUID(uuidString: raw),
                   parsed.uuidString.lowercased() == raw.lowercased(),
                   parsed.uuidString != "00000000-0000-0000-0000-000000000000" else {
-                publishPurchaseError("The purchase account must be a nonzero UUID.")
+                answer(request, "purchase", StoreCatalogue.error("The purchase account must be a nonzero UUID."))
                 return
             }
             accountToken = parsed
@@ -126,13 +145,12 @@ public class InAppPurchasesPlugin: NSObject, @unchecked Sendable {
         // and a promotional offer needs a server signature this cannot make.
         //
         // Purchasing from this call on, not from when the product lookup
-        // returns: Rust polls right after this returns, and an idle answer
-        // then reads as a purchase that settled with nothing to show. Every
-        // way out of the task below clears it.
+        // returns, so a buy button reads busy at once. Every way out of the
+        // task below clears it before answering.
         setPurchasing(true)
         Task {
             guard let product = await product(for: productId) else {
-                publishPurchaseError("No product called \(productId) is available to buy.")
+                failPurchase(request, "No product called \(productId) is available to buy.")
                 return
             }
             do {
@@ -142,23 +160,22 @@ public class InAppPurchasesPlugin: NSObject, @unchecked Sendable {
                 switch result {
                 case .success(let verification):
                     guard case .verified = verification else {
-                        setPurchasing(false)
-                        publishPurchaseError("The purchase could not be verified.")
+                        failPurchase(request, "The purchase could not be verified.")
                         return
                     }
-                    await publishEntitlements()
                 case .userCancelled, .pending:
                     // Backing out is a choice, and a pending purchase is one
-                    // waiting on someone else. Neither is a failure; publish
-                    // the settled picture so the app is not left polling.
-                    await publishEntitlements()
+                    // waiting on someone else. Neither is a failure; settle
+                    // with what the user owns as it stands.
+                    break
                 @unknown default:
-                    await publishEntitlements()
+                    break
                 }
+                let batch = await publishEntitlements()
                 setPurchasing(false)
+                answer(request, "purchase", batch)
             } catch {
-                setPurchasing(false)
-                publishPurchaseError("The purchase failed: \(error.localizedDescription)")
+                failPurchase(request, "The purchase failed: \(error.localizedDescription)")
             }
         }
     }
@@ -171,19 +188,28 @@ public class InAppPurchasesPlugin: NSObject, @unchecked Sendable {
         return fetched
     }
 
+    private func failPurchase(_ request: String, _ message: String) {
+        setPurchasing(false)
+        answer(request, "purchase", StoreCatalogue.error(message))
+    }
+
     // MARK: - Entitlements
 
+    /// Answers on `restore` with the batch, which also goes to the stream.
     @objc
-    public func startRestoreFromRust() {
+    public func startRestoreFromRust(_ request: String) {
         Task {
             // Asking the App Store to re-sync is what can prompt for a password,
             // which is why the Rust side documents putting this behind a button.
             try? await AppStore.sync()
-            await publishEntitlements()
+            let batch = await publishEntitlements()
+            answer(request, "restore", batch)
         }
     }
 
-    private func publishEntitlements() async {
+    /// Reads what the user owns, publishes it to the stream, and returns it
+    /// for a request that is waiting on it.
+    private func publishEntitlements() async -> String {
         var unfinished = Set<UInt64>()
         var unfinishedConsumables: [(Transaction, String)] = []
         for await result in Transaction.unfinished {
@@ -226,7 +252,10 @@ public class InAppPurchasesPlugin: NSObject, @unchecked Sendable {
                 )
             )
         }
-        publish(StoreCatalogue.json(encoded) ?? "[]", isProducts: false)
+        let batch = StoreCatalogue.json(encoded) ?? "[]"
+        locked { entitlements = batch }
+        RustNotify.send(Self.plugin, "entitlements")
+        return batch
     }
 
     /// Whether a subscription is set to renew, which a transaction alone does
@@ -243,13 +272,15 @@ public class InAppPurchasesPlugin: NSObject, @unchecked Sendable {
         return false
     }
 
+    /// Nothing waits on this; the batch that follows, or the failure, goes to
+    /// the stream.
     @objc
     public func finishFromRust(_ payloadJson: String) {
         guard let data = payloadJson.data(using: .utf8),
-              let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let payload = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let transactionId = payload["transactionId"] as? String,
               payload["consume"] is Bool else {
-            publishPurchaseError("The finish request could not be decoded.")
+            publishEntitlementsError("The finish request could not be decoded.")
             return
         }
         // consume is accepted for a call site shared with Android and ignored:
@@ -261,27 +292,30 @@ public class InAppPurchasesPlugin: NSObject, @unchecked Sendable {
                 await transaction.finish()
                 break
             }
-            await publishEntitlements()
+            _ = await publishEntitlements()
         }
     }
 
-    // MARK: - Polling
+    // MARK: - Reads from Rust
 
+    /// The answer filed under `request`, once.
     @objc
-    public func takeProductsFromRust() -> String? {
-        locked {
-            let taken = products
-            products = nil
-            return taken
-        }
+    public func takeResultFromRust(_ request: String) -> String? {
+        locked { results.removeValue(forKey: request) }
     }
 
+    /// The latest batch, else the latest background failure; each handed over
+    /// once.
     @objc
     public func takeEntitlementsFromRust() -> String? {
         locked {
-            let taken = entitlements
-            entitlements = nil
-            return taken
+            if let batch = entitlements {
+                entitlements = nil
+                return batch
+            }
+            let error = entitlementsError
+            entitlementsError = nil
+            return error
         }
     }
 
@@ -292,19 +326,15 @@ public class InAppPurchasesPlugin: NSObject, @unchecked Sendable {
 
     // MARK: - Internals
 
-    private func publish(_ json: String, isProducts: Bool) {
-        locked {
-            if isProducts {
-                products = json
-            } else {
-                entitlements = json
-            }
-        }
+    /// Files `json` as `request`'s answer, then wakes the Rust future on `kind`.
+    private func answer(_ request: String, _ kind: String, _ json: String) {
+        locked { results[request] = json }
+        RustNotify.send(Self.plugin, kind)
     }
 
-    private func publishPurchaseError(_ message: String) {
-        setPurchasing(false)
-        publish(StoreCatalogue.error(message), isProducts: false)
+    private func publishEntitlementsError(_ message: String) {
+        locked { entitlementsError = StoreCatalogue.error(message) }
+        RustNotify.send(Self.plugin, "entitlements")
     }
 
     private func setPurchasing(_ value: Bool) {

@@ -132,6 +132,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Breaking:** results reach Rust through callbacks, not polling
+  (`docs/callbacks.md`). Kotlin and Swift notify Rust when they store a
+  result (`RegisterNatives` on Android, a function pointer handed to Swift),
+  and the waiting future wakes. Every `poll_…`/`take_…` is gone: requests are
+  `async fn`s returning their result (`Geolocation::current_position`,
+  `request_permissions`, sign-in, purchases), and streams are
+  `async fn next_…()` (links, notification and push events).
+- **Breaking:** every plugin handle is `Copy`, with `&self` methods, over one
+  native object per process, so any handle reads the results another asked
+  for.
+
 - **Breaking** for pages using `media`: the plugins find the player through a
   `data-g3-media` marker (on the `<video>` or an element around it) instead
   of Tawny's `#tawny-player video`, and read `data-title`, `data-artist`

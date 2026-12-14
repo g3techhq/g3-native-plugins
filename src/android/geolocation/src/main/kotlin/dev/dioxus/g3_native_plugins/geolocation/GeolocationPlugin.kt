@@ -10,15 +10,19 @@ import android.location.LocationManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
+import java.util.concurrent.atomic.AtomicInteger
 import org.json.JSONObject
 
 /**
  * The device's location, as a request you start and a result you collect.
  *
  * A fix takes seconds and arrives on a callback, so nothing here blocks: the
- * Rust side starts a request and polls for the answer. Blocking the calling
- * thread would stall a Dioxus effect for as long as the fix took, and the
- * listener needs a live Looper to be delivered on anyway.
+ * Rust side starts a request and awaits it, and this tells Rust when the
+ * answer is stored (`notify`, see the crate's `docs/callbacks.md`). Blocking
+ * the calling thread would stall a Dioxus effect for as long as the fix took,
+ * and the listener needs a live Looper to be delivered on anyway.
  *
  * Fixes come from the platform [LocationManager] rather than Google's fused
  * provider. The fused provider gives better results for less battery, but only
@@ -34,9 +38,22 @@ import org.json.JSONObject
  */
 class GeolocationPlugin(private val activity: Activity) {
     companion object {
+        private const val PLUGIN = "geolocation"
         private const val REQUEST_CODE = 7301
         private const val STATE_IDLE = "idle"
         private const val STATE_LOCATING = "locating"
+        private val requestKeys = AtomicInteger()
+
+        /** Bound to Rust by the crate's Android bridge when it loads this class. */
+        @JvmStatic external fun notifyRust(plugin: String, kind: String)
+
+        /** Wake whatever in Rust waits on `kind`; nothing before Rust is loaded. */
+        private fun notify(kind: String) {
+            try {
+                notifyRust(PLUGIN, kind)
+            } catch (_: UnsatisfiedLinkError) {
+            }
+        }
     }
 
     private val manager: LocationManager? =
@@ -73,11 +90,28 @@ class GeolocationPlugin(private val activity: Activity) {
             ).filter {
                 activity.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED
             }
-            if (wanted.isEmpty()) return@runOnUiThread
-            // The result arrives on onRequestPermissionsResult, an Activity
-            // callback a library cannot override from outside. The Rust side
-            // polls checkPermissions instead, which is cheap and needs no hook.
-            activity.requestPermissions(wanted.toTypedArray(), REQUEST_CODE)
+            if (wanted.isEmpty()) {
+                notify("permissions")
+                return@runOnUiThread
+            }
+            // A library cannot override onRequestPermissionsResult; a
+            // ComponentActivity's result registry hands it the answer instead.
+            val component = activity as? ComponentActivity
+            if (component == null) {
+                // No way to hear the answer: Rust reads the state as it is.
+                activity.requestPermissions(wanted.toTypedArray(), REQUEST_CODE)
+                notify("permissions")
+                return@runOnUiThread
+            }
+            var launcher: androidx.activity.result.ActivityResultLauncher<Array<String>>? = null
+            launcher = component.activityResultRegistry.register(
+                "g3.geolocation.permissions.${requestKeys.incrementAndGet()}",
+                ActivityResultContracts.RequestMultiplePermissions(),
+            ) {
+                launcher?.unregister()
+                notify("permissions")
+            }
+            launcher.launch(wanted.toTypedArray())
         }
     }
 
@@ -195,6 +229,7 @@ class GeolocationPlugin(private val activity: Activity) {
             result = json
             locating = false
         }
+        notify("position")
         cancelInFlight()
     }
 

@@ -24,11 +24,8 @@ impl Reporter {
             Status::Fail => "FAIL",
             Status::Waiting => "...",
         };
-        let line = format!("G3TESTBED {area} {marker} {detail}");
-        dioxus::logger::tracing::info!("{line}");
+        self.log_line(format!("G3TESTBED {area} {marker} {detail}"));
 
-        let mut log = self.log;
-        log.write().push(line);
         let mut results = self.results;
         results
             .write()
@@ -57,8 +54,30 @@ impl Reporter {
         }
     }
 
+    /// Record a result whose `Ok` is already the line to show, so it is not
+    /// passed through `Debug` on the way.
+    pub fn text(&self, area: &str, result: Result<String, String>) {
+        match result {
+            Ok(detail) => self.record(area, Status::Pass, detail),
+            Err(error) => self.record(area, Status::Fail, error),
+        }
+    }
+
     /// Note that something was started and its answer is still to come.
     pub fn waiting(&self, area: &str, detail: impl AsRef<str>) {
         self.record(area, Status::Waiting, detail);
+    }
+
+    /// Mark where the automatic run is (`run start`, `run ready`), so a
+    /// terminal can tell when the self-test is over. A milestone is not a
+    /// check, so it stays out of the badges and the tally.
+    pub fn milestone(&self, step: &str, detail: &str) {
+        self.log_line(format!("G3TESTBED run {step} {detail}"));
+    }
+
+    fn log_line(&self, line: String) {
+        dioxus::logger::tracing::info!("{line}");
+        let mut log = self.log;
+        log.write().push(line);
     }
 }

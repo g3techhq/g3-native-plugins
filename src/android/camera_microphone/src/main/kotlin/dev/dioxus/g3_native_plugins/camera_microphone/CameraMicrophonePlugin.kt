@@ -26,16 +26,31 @@ import org.json.JSONObject
  * mid-stream, and opening the Settings page — the only way back once the user
  * has refused twice and Android stops showing the dialog at all.
  *
+ * A request tells Rust when the user has answered (`notify`, see the crate's
+ * `docs/callbacks.md`), and Rust reads the state afresh then.
+ *
  * The permissions themselves are declared by the Dioxus CLI from
  * `[permissions]` in `Dioxus.toml`. Without the manifest entry Android refuses
  * immediately and no prompt is ever shown.
  */
 class CameraMicrophonePlugin(private val activity: Activity) {
     companion object {
+        private const val PLUGIN = "camera_microphone"
         private const val REQUEST_CAMERA = 7401
         private const val REQUEST_MICROPHONE = 7402
         private const val PREFERENCES = "g3_native_plugins.camera_microphone"
         private val requestKeys = AtomicInteger()
+
+        /** Bound to Rust by the crate's Android bridge when it loads this class. */
+        @JvmStatic external fun notifyRust(plugin: String, kind: String)
+
+        /** Wake whatever in Rust waits on `kind`; nothing before Rust is loaded. */
+        private fun notify(kind: String) {
+            try {
+                notifyRust(PLUGIN, kind)
+            } catch (_: UnsatisfiedLinkError) {
+            }
+        }
     }
 
     private val preferences =
@@ -89,9 +104,15 @@ class CameraMicrophonePlugin(private val activity: Activity) {
     private fun request(permission: String, code: Int) {
         val owner = activity as? ComponentActivity
         // Marked before the post, so a check straight after this call already
-        // sees the request rather than the last answer.
+        // sees the request rather than the last answer. Already asking: that
+        // request's answer notifies, and wakes this one's waiter too.
         if (owner != null && !synchronized(inFlight) { inFlight.add(permission) }) return
-        val settle = { synchronized(inFlight) { inFlight.remove(permission) } }
+        // Every way a request ends goes through here, so Rust always hears of
+        // it, after the state it will read is in place.
+        val settle = {
+            synchronized(inFlight) { inFlight.remove(permission) }
+            notify("permissions")
+        }
         activity.runOnUiThread {
             if (activity.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED) {
                 settle()
@@ -105,15 +126,17 @@ class CameraMicrophonePlugin(private val activity: Activity) {
             if (owner == null) {
                 // Without the result registry the answer lands on
                 // onRequestPermissionsResult, which a library cannot override,
-                // so the ask is recorded now and Rust polls.
+                // so the ask is recorded now and Rust reads the state as it is.
                 activity.requestPermissions(permissions, code)
                 preferences.edit().putBoolean(askedKey(permission), true).apply()
+                notify("permissions")
                 return@runOnUiThread
             }
             // The registry is how a library hears the answer without owning
             // the Activity. A key per request, unregistered once it answers;
-            // a request cut off by recreation simply never answers, and the
-            // rebuilt plugin starts with nothing in flight.
+            // a request cut off by recreation never answers, so its Rust
+            // future waits on, and the rebuilt plugin starts with nothing in
+            // flight.
             val key = "g3_native_plugins.camera_microphone.${requestKeys.incrementAndGet()}"
             lateinit var launcher: ActivityResultLauncher<Array<String>>
             launcher = owner.activityResultRegistry.register(

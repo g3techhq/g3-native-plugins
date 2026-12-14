@@ -25,21 +25,33 @@ unsafe extern "Kotlin" {
 #[cfg(target_os = "android")]
 const APPEARANCE_CLASS: &str = "dev.dioxus.g3_native_plugins.appearance.AppearancePlugin";
 
-/// Reads whether the system is set to dark mode.
-pub struct SystemAppearance {
-    #[cfg(target_os = "android")]
-    plugin: Option<crate::android_bridge::AndroidPlugin>,
+/// Reads whether the system is set to dark mode, and colors the system-bar
+/// icons to match the page.
+///
+/// ```rust,ignore
+/// let appearance = use_context::<NativePlugins>().appearance;
+/// if let Some(dark) = appearance.dark() {
+///     // e.g. set `color-scheme: dark` or `light` on the root element
+/// }
+/// ```
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SystemAppearance;
+
+#[cfg(target_os = "android")]
+static PLUGIN: crate::native::Shared<crate::android_bridge::AndroidPlugin> =
+    crate::native::Shared::new();
+
+#[cfg(target_os = "android")]
+fn plugin() -> Result<&'static crate::android_bridge::AndroidPlugin, String> {
+    PLUGIN.get(|| crate::android_bridge::AndroidPlugin::new(APPEARANCE_CLASS))
 }
 
 impl SystemAppearance {
-    /// A handle that opens the platform plugin on first use. Public so code
-    /// outside a component (a `#[host]` function in a hosted app) can hold one;
-    /// in components, use [`crate::NativePlugins`].
-    pub fn new() -> Self {
-        Self {
-            #[cfg(target_os = "android")]
-            plugin: None,
-        }
+    /// A handle on the process-wide plugin, which is made on first use. Public
+    /// so code outside a component (a `#[host]` function in a hosted app) can
+    /// hold one; in components, use [`crate::NativePlugins`].
+    pub const fn new() -> Self {
+        Self
     }
 
     /// Whether the system is in dark mode, where the web view misreports it.
@@ -47,10 +59,10 @@ impl SystemAppearance {
     /// `None` means the page's own `prefers-color-scheme` is already right:
     /// on the web and on Apple platforms, and on Android if the system could
     /// not be asked.
-    pub fn dark(&mut self) -> Option<bool> {
+    pub fn dark(&self) -> Option<bool> {
         #[cfg(target_os = "android")]
         {
-            let answer = self.plugin()?.call_string("isDarkFromRust").ok()??;
+            let answer = plugin().ok()?.call_string("isDarkFromRust").ok()??;
             Some(answer == "true")
         }
 
@@ -73,13 +85,12 @@ impl SystemAppearance {
     /// whenever it changes. Inert elsewhere: iOS picks the status-bar style
     /// from the interface style the web view already follows, and a browser
     /// has no bars to color.
-    pub fn set_dark_bar_icons(&mut self, dark: bool) -> Result<(), String> {
+    pub fn set_dark_bar_icons(&self, dark: bool) -> Result<(), String> {
         #[cfg(target_os = "android")]
         {
-            let plugin = self
-                .plugin()
-                .ok_or_else(|| "The appearance plugin is unavailable".to_string())?;
-            plugin.keep_unit_bool("setDarkBarIconsFromRust", dark)
+            plugin()
+                .map_err(|_| "The appearance plugin is unavailable".to_string())?
+                .keep_unit_bool("setDarkBarIconsFromRust", dark)
         }
 
         #[cfg(not(target_os = "android"))]
@@ -91,19 +102,5 @@ impl SystemAppearance {
                 Ok(())
             }
         }
-    }
-
-    #[cfg(target_os = "android")]
-    fn plugin(&mut self) -> Option<&crate::android_bridge::AndroidPlugin> {
-        if self.plugin.is_none() {
-            self.plugin = crate::android_bridge::AndroidPlugin::new(APPEARANCE_CLASS).ok();
-        }
-        self.plugin.as_ref()
-    }
-}
-
-impl Default for SystemAppearance {
-    fn default() -> Self {
-        Self::new()
     }
 }

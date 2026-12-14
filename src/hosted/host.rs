@@ -9,14 +9,14 @@
 //! - `POST /__g3/native/{plugin}/{method}` runs a command. The page never
 //!   waits for it, so a slow call on the native side cannot stall the page.
 //! - `GET /__g3/events` is a server-sent event stream: the values the page
-//!   reads synchronously, whenever they change, and links the app was opened
-//!   with. The host watches for those itself, so the page polls nothing.
+//!   reads synchronously, whenever they change, links the app was opened
+//!   with, and each sign-in's answer. The host learns of those from the
+//!   plugins' own notifications (`docs/callbacks.md`), so nothing polls.
 
 use std::{
     collections::VecDeque,
     convert::Infallible,
     sync::{Mutex, OnceLock, PoisonError, mpsc},
-    time::Duration,
 };
 
 use axum::{
@@ -36,14 +36,10 @@ use tokio::sync::watch;
 struct Plugins {
     #[cfg(feature = "appearance")]
     appearance: crate::SystemAppearance,
-    #[cfg(feature = "auth")]
-    auth: crate::Auth,
     #[cfg(feature = "back-button")]
     back_button: crate::BackButton,
     #[cfg(feature = "clipboard")]
     clipboard: crate::Clipboard,
-    #[cfg(feature = "deep-links")]
-    deep_links: crate::DeepLinks,
     #[cfg(feature = "external-url")]
     external_url: crate::ExternalUrl,
     #[cfg(feature = "media")]
@@ -59,14 +55,10 @@ impl Plugins {
         Self {
             #[cfg(feature = "appearance")]
             appearance: crate::SystemAppearance::new(),
-            #[cfg(feature = "auth")]
-            auth: crate::Auth::new(),
             #[cfg(feature = "back-button")]
             back_button: crate::BackButton::new(),
             #[cfg(feature = "clipboard")]
             clipboard: crate::Clipboard::new(),
-            #[cfg(feature = "deep-links")]
-            deep_links: crate::DeepLinks::new(),
             #[cfg(feature = "external-url")]
             external_url: crate::ExternalUrl::new(),
             #[cfg(feature = "media")]
@@ -125,7 +117,7 @@ fn values() -> Map<String, Value> {
         #[cfg(feature = "auth")]
         values.insert(
             "auth.awaiting".into(),
-            json!(plugins.auth.is_auth_awaiting()),
+            json!(SIGN_INS.load(std::sync::atomic::Ordering::SeqCst) > 0),
         );
         // The page polls these as it would the updater itself; the stream carries each change.
         #[cfg(feature = "updater")]
@@ -174,6 +166,13 @@ async fn command(
     body: Option<Json<Value>>,
 ) -> Response {
     let args = body.map(|Json(args)| args).unwrap_or(Value::Null);
+    #[cfg(feature = "auth")]
+    if plugin == "auth" {
+        return match sign_in(&method, &args) {
+            Ok(()) => StatusCode::NO_CONTENT.into_response(),
+            Err(error) => (StatusCode::UNPROCESSABLE_ENTITY, error).into_response(),
+        };
+    }
     let outcome = tokio::task::spawn_blocking(move || dispatch(&plugin, &method, &args)).await;
     match outcome {
         Ok(Ok(())) => StatusCode::NO_CONTENT.into_response(),
@@ -223,27 +222,6 @@ fn dispatch_on(
             "set_dark_bar_icons" => plugins.appearance.set_dark_bar_icons(flag(args, "dark")),
             _ => Err(format!("appearance has no {method}")),
         },
-        #[cfg(feature = "auth")]
-        "auth" => {
-            let auth = &mut plugins.auth;
-            match method {
-                "start_google_auth" => auth.start_google_auth(&text(args, "client_id")),
-                "start_google_auth_with_nonce" => auth
-                    .start_google_auth_with_nonce(&text(args, "client_id"), &text(args, "nonce")),
-                // Each platform has its own Apple flow: the system sheet on
-                // iOS, a Custom Tab on Android. Desktop has both, inert.
-                #[cfg(any(target_os = "ios", not(target_os = "android")))]
-                "start_apple_auth" => {
-                    auth.start_apple_auth(&text(args, "state"), &text(args, "nonce"))
-                }
-                #[cfg(any(target_os = "android", not(target_os = "ios")))]
-                "start_apple_auth_in_browser" => auth.start_apple_auth_in_browser(
-                    &text(args, "start_url"),
-                    &text(args, "return_url"),
-                ),
-                _ => Err(format!("auth has no {method} here")),
-            }
-        }
         #[cfg(feature = "back-button")]
         "back_button" => {
             let back = &mut plugins.back_button;
@@ -256,8 +234,16 @@ fn dispatch_on(
         }
         #[cfg(feature = "clipboard")]
         "clipboard" => match method {
-            "copy" => plugins.clipboard.copy_to_clipboard(text(args, "text")),
-            "share" => plugins.clipboard.share(text(args, "text")),
+            // Native copy and share finish on their first poll; only the
+            // web's wait on a promise.
+            "copy" => futures_util::FutureExt::now_or_never(
+                plugins.clipboard.copy_to_clipboard(text(args, "text")),
+            )
+            .unwrap_or(Ok(())),
+            "share" => {
+                futures_util::FutureExt::now_or_never(plugins.clipboard.share(text(args, "text")))
+                    .unwrap_or(Ok(()))
+            }
             _ => Err(format!("clipboard has no {method}")),
         },
         #[cfg(feature = "external-url")]
@@ -303,6 +289,68 @@ fn dispatch_on(
     }
 }
 
+/// Sign-ins in flight, for the page's `auth.awaiting`.
+#[cfg(feature = "auth")]
+static SIGN_INS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Start the page's sign-in, and send its answer down the event stream when
+/// it settles: the credential, `null` for a cancel, or `{"error": …}`, so the
+/// page's future always ends.
+#[cfg(feature = "auth")]
+fn sign_in(method: &str, args: &Value) -> Result<(), String> {
+    use std::sync::atomic::Ordering;
+
+    let auth = crate::Auth::new();
+    let (method, args) = (method.to_owned(), args.clone());
+    // The first wire names, kept so a page and a host of different releases
+    // agree.
+    if !matches!(
+        method.as_str(),
+        "start_google_auth"
+            | "start_google_auth_with_nonce"
+            | "start_apple_auth"
+            | "start_apple_auth_in_browser"
+    ) {
+        return Err(format!("auth has no {method}"));
+    }
+    SIGN_INS.fetch_add(1, Ordering::SeqCst);
+    watcher().changed.send_modify(|version| *version += 1);
+    tokio::spawn(async move {
+        let outcome = match method.as_str() {
+            "start_google_auth" => auth.sign_in_with_google(&text(&args, "client_id")).await,
+            "start_google_auth_with_nonce" => {
+                auth.sign_in_with_google_nonce(&text(&args, "client_id"), &text(&args, "nonce"))
+                    .await
+            }
+            "start_apple_auth" => {
+                auth.sign_in_with_apple(&text(&args, "state"), &text(&args, "nonce"))
+                    .await
+            }
+            _ => {
+                auth.sign_in_with_apple_in_browser(
+                    &text(&args, "start_url"),
+                    &text(&args, "return_url"),
+                )
+                .await
+            }
+        };
+        let answer = match outcome {
+            Ok(Some(credential)) => Value::String(credential),
+            Ok(None) => Value::Null,
+            Err(error) => json!({ "error": error }),
+        };
+        let watcher = watcher();
+        watcher
+            .auth
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push_back(answer);
+        SIGN_INS.fetch_sub(1, Ordering::SeqCst);
+        watcher.changed.send_modify(|version| *version += 1);
+    });
+    Ok(())
+}
+
 /// What has changed since a page last looked: a version number, bumped on
 /// every change, with the links waiting for a page to take them.
 struct Watcher {
@@ -313,72 +361,53 @@ struct Watcher {
 }
 
 /// Starts watching the native side for what the page should hear about.
+///
+/// Nothing here polls: links come from the deep-links plugin's stream, and
+/// the values are read again whenever any plugin notifies (an updater step,
+/// a theme change), and sent on only if they differ.
 fn watcher() -> &'static Watcher {
     static WATCHER: OnceLock<Watcher> = OnceLock::new();
-    WATCHER.get_or_init(|| {
-        let (changed, _) = watch::channel(0);
-        tokio::spawn(async {
-            let mut last = Map::new();
-            #[cfg(feature = "deep-links")]
-            let _ =
-                tokio::task::spawn_blocking(|| run(|plugins| plugins.deep_links.prepare())).await;
-            loop {
-                let (now, links, results) = tokio::task::spawn_blocking(|| {
-                    let links = run(|plugins| {
-                        let _ = &plugins;
-                        #[allow(unused_mut, reason = "Empty without the deep-links plugin.")]
-                        let mut links = Vec::new();
-                        #[cfg(feature = "deep-links")]
-                        while let Ok(Some(link)) = plugins.deep_links.take_link() {
-                            links.push(link);
-                        }
-                        links
-                    })
-                    .unwrap_or_default();
-                    #[allow(unused_mut, reason = "Empty without the auth plugin.")]
-                    let mut results = Vec::new();
-                    // A failure goes to the page too, so it can tell one from
-                    // a cancel: `{"error": …}` beside the credentials' strings.
-                    #[cfg(feature = "auth")]
-                    match run(|plugins| plugins.auth.poll_auth_result()) {
-                        Some(Ok(Some(result))) => results.push(Value::String(result)),
-                        Some(Err(error)) => results.push(json!({ "error": error })),
-                        _ => {}
-                    }
-                    (values(), links, results)
-                })
-                .await
-                .unwrap_or_default();
-                let watcher = watcher();
-                if !links.is_empty() {
-                    watcher
-                        .links
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .extend(links);
-                    watcher.changed.send_modify(|version| *version += 1);
-                }
-                if !results.is_empty() {
-                    watcher
-                        .auth
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .extend(results);
-                    watcher.changed.send_modify(|version| *version += 1);
-                }
-                if now != last {
-                    last = now;
-                    watcher.changed.send_modify(|version| *version += 1);
-                }
-                tokio::time::sleep(Duration::from_millis(250)).await;
-            }
-        });
+    let mut started = false;
+    let made = WATCHER.get_or_init(|| {
+        started = true;
         Watcher {
-            changed,
+            changed: watch::channel(0).0,
             links: Mutex::new(VecDeque::new()),
             auth: Mutex::new(VecDeque::new()),
         }
-    })
+    });
+    if started {
+        #[cfg(feature = "deep-links")]
+        tokio::spawn(async {
+            let links = crate::DeepLinks::new();
+            let _ = links.prepare();
+            while let Ok(link) = links.next_link().await {
+                let watcher = watcher();
+                watcher
+                    .links
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push_back(link);
+                watcher.changed.send_modify(|version| *version += 1);
+            }
+        });
+        tokio::spawn(async {
+            // Made before the first read, so a change in between is not lost.
+            let mut any = crate::notify::listen_any();
+            let mut last = Map::new();
+            loop {
+                let now = tokio::task::spawn_blocking(values)
+                    .await
+                    .unwrap_or_default();
+                if now != last {
+                    last = now;
+                    watcher().changed.send_modify(|version| *version += 1);
+                }
+                any.changed().await;
+            }
+        });
+    }
+    made
 }
 
 /// The event stream: everything the page needs at once, then each change.

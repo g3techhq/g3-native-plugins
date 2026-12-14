@@ -33,9 +33,9 @@ public class AuthPlugin: NSObject {
         }
 
         // Awaiting from this call on, not from when the main queue gets to
-        // it: Rust polls right after this returns, and an "idle" answer then
-        // reads as a cancelled sign-in while the sheet is still opening. The
-        // Android plugin sets its flag the same way.
+        // it: Rust reads the state right after this returns, and an "idle"
+        // answer then reads as a cancelled sign-in while the sheet is still
+        // opening. The Android plugin sets its flag the same way.
         lock.lock()
         pendingResult = nil
         pendingError = nil
@@ -82,6 +82,12 @@ public class AuthPlugin: NSObject {
         return nil
     }
 
+    /// Rust hands over the function `RustNotify` calls when an attempt settles.
+    @objc
+    public func setNotifyFromRust(_ address: UInt64) {
+        RustNotify.set(address)
+    }
+
     @objc
     public func getPendingResult() -> String? {
         lock.lock()
@@ -109,12 +115,15 @@ public class AuthPlugin: NSObject {
         return isAwaiting ? "awaiting" : "idle"
     }
 
+    /// Settles the attempt, whichever way it went (a nil result and error is
+    /// a cancel), and tells Rust once the outcome is stored.
     func setPendingResult(_ result: String?, error: String? = nil) {
         lock.lock()
         pendingResult = result
         pendingError = error
         isAwaiting = false
         lock.unlock()
+        RustNotify.send("auth", "result")
         DispatchQueue.main.async {
             self.controller = nil
             self.coordinator = nil

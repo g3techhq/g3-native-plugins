@@ -29,8 +29,11 @@ import kotlinx.coroutines.launch
  * carried its own would only ever work for the app it was written for.
  *
  * Credential Manager suspends while its UI is open. The Rust caller therefore
- * starts the flow and polls [getPendingResult] and [getAuthState] instead of
- * blocking a Dioxus worker thread while the user decides what to do.
+ * starts the flow and awaits it rather than blocking a Dioxus worker thread
+ * while the user decides: whenever an attempt settles (a credential, a cancel,
+ * a failure) this stores the outcome and tells Rust (`notify`, see the crate's
+ * `docs/callbacks.md`), which then reads [getAuthState], [getPendingError] and
+ * [getPendingResult].
  *
  * Android has no Apple account to sign in with natively, so Apple's own web
  * page does it, in a Custom Tab (the browser, not the app's WebView). The
@@ -45,8 +48,20 @@ import kotlinx.coroutines.launch
  */
 class AuthPlugin(private val activity: Activity) {
     companion object {
+        private const val PLUGIN = "auth"
         private const val STATE_IDLE = "idle"
         private const val STATE_AWAITING = "awaiting"
+
+        /** Bound to Rust by the crate's Android bridge when it loads this class. */
+        @JvmStatic external fun notifyRust(plugin: String, kind: String)
+
+        /** Wake whatever in Rust waits on `kind`; nothing before Rust is loaded. */
+        private fun notify(kind: String) {
+            try {
+                notifyRust(PLUGIN, kind)
+            } catch (_: UnsatisfiedLinkError) {
+            }
+        }
     }
 
     private val lock = Object()
@@ -184,7 +199,7 @@ class AuthPlugin(private val activity: Activity) {
         }
     }
 
-    /** Claim the polling slot for a new attempt, superseding any open one. */
+    /** Claim the result slot for a new attempt, superseding any open one. */
     private fun begin(): Long = synchronized(lock) {
         requestGeneration += 1
         pendingResult = null
@@ -194,18 +209,24 @@ class AuthPlugin(private val activity: Activity) {
     }
 
     /**
-     * End an attempt. If another one started while this was open, that one
-     * owns the polling slot and this outcome is stale.
+     * End an attempt, and tell Rust once its outcome is stored. If another
+     * one started while this was open, that one owns the result slot and
+     * this outcome is stale: nothing is stored, and the newer attempt will
+     * notify when it settles.
      */
     private fun settle(generation: Long, result: String?, error: String?) {
         if (error != null) Log.e("Auth", error)
-        synchronized(lock) {
+        val current = synchronized(lock) {
             if (generation == requestGeneration) {
                 pendingResult = result
                 pendingError = error
                 awaiting = false
+                true
+            } else {
+                false
             }
         }
+        if (current) notify("result")
     }
 
     /** An attempt that could not start: it still answers, as a failure. */

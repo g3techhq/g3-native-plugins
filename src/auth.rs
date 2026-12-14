@@ -27,7 +27,8 @@ unsafe extern "Swift" {
     /// Native Apple authentication bridge.
     pub type AuthPlugin;
 
-    /// Starts Sign in with Apple without blocking the caller.
+    /// Starts Sign in with Apple without blocking the caller. Settling stores
+    /// the outcome and notifies `("auth", "result")`.
     pub fn startAppleAuthFromRust(this: &AuthPlugin, requestJson: String) -> Option<String>;
 
     /// Starts Google sign-in in an `ASWebAuthenticationSession` without
@@ -43,6 +44,9 @@ unsafe extern "Swift" {
 
     /// Returns the current native authentication state.
     pub fn getAuthState(this: &AuthPlugin) -> Option<String>;
+
+    /// Hands Swift the function `RustNotify` calls when an attempt settles.
+    pub fn setNotifyFromRust(this: &AuthPlugin, address: u64);
 }
 
 /// The JSON the Swift Google flow reads: the iOS client id, and the nonce when
@@ -71,277 +75,188 @@ fn is_oauth_client_id(client_id: &str) -> bool {
         })
 }
 
-#[cfg(any(target_os = "android", target_os = "ios"))]
-/// Native sign-in state and operations for Android and Apple platforms.
-pub struct Auth {
-    plugin: Option<AuthHandle>,
-}
-
-#[cfg(desktop)]
-/// An inert authentication facade for desktop builds.
+/// Google sign-in and Sign in with Apple, with the platform's own UI.
+///
+/// Each sign-in is an `async fn` that ends when the attempt does: the native
+/// side tells Rust when it has settled (`docs/callbacks.md`), so nothing polls
+/// and nothing blocks a Dioxus thread while the user decides.
+///
+/// - `Ok(Some(credential))`: signed in. Google, on either platform, gives the
+///   ID token. Apple on iOS gives a JSON object with `identity_token`,
+///   `authorization_code`, the returned `state` and, on the first
+///   authorization, any `email` and `display_name` Apple supplied. Apple on
+///   Android gives the App Link the server sent the app back with.
+/// - `Ok(None)`: the user backed out.
+/// - `Err`: the attempt failed (a missing entitlement, a refused token
+///   exchange, an unregistered client id), with the platform's reason; or the
+///   flow does not exist on this platform.
+///
+/// ```rust,ignore
+/// let auth = use_context::<NativePlugins>().auth;
+/// spawn(async move {
+///     match auth.sign_in_with_google(GOOGLE_CLIENT_ID).await {
+///         Ok(Some(id_token)) => { /* send it to the server */ }
+///         Ok(None) => { /* the user cancelled */ }
+///         Err(error) => { /* show it */ }
+///     }
+/// });
+/// ```
+///
+/// Every target has all four functions, so call sites build everywhere. A flow
+/// a platform does not have answers `Err` at once saying so: the native Apple
+/// sheet is iOS only, the browser-tab Apple flow Android only. Desktop and a
+/// plain browser have none (in a browser, g3-auth runs the web flows). A
+/// hosted page forwards each call to its host and gets the host's answer.
+///
+/// One attempt at a time: starting another while one is open replaces it, and
+/// of the two calls one gets the newer attempt's outcome while the other ends
+/// with `Ok(None)`.
+#[cfg(any(
+    target_os = "android",
+    target_os = "ios",
+    desktop,
+    target_arch = "wasm32"
+))]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct Auth;
 
-/// The web build's: inert in a browser, where g3-auth runs the web flows; in
-/// a hosted page, its host's native sign-in. Starts go to the host, and the
-/// result comes back once over the host's event stream.
-#[cfg(target_arch = "wasm32")]
-pub struct Auth {
-    /// When this page last started a sign-in, and whether the host has said
-    /// it is waiting since: until it does, the attempt is still starting.
-    #[cfg_attr(not(feature = "hosted-page"), allow(dead_code))]
-    started: Option<(f64, bool)>,
-}
-
-#[cfg(target_arch = "wasm32")]
-impl Auth {
-    /// A handle that opens the platform plugin on first use. Public so code
-    /// outside a component (a `#[host]` function in a hosted app) can hold one;
-    /// in components, use [`crate::NativePlugins`].
-    pub fn new() -> Self {
-        Self { started: None }
-    }
-
-    #[cfg_attr(not(feature = "hosted-page"), allow(dead_code))]
-    fn begin(&mut self) {
-        self.started = Some((js_sys::Date::now(), false));
-    }
-
-    /// Google sign-in through the host, with the client id for its platform
-    /// (`dioxus::hosted::platform()` says which). Inert in a browser.
-    pub fn start_google_auth(&mut self, client_id: &str) -> Result<(), String> {
-        #[cfg(feature = "hosted-page")]
-        self.begin();
-        crate::forward_to_host!("auth", "start_google_auth", { "client_id": client_id });
-        #[allow(unreachable_code, reason = "A hosted page has already returned.")]
-        {
-            let _ = client_id;
-            Ok(())
-        }
-    }
-
-    /// [`Self::start_google_auth`], binding the ID token to `nonce`.
-    pub fn start_google_auth_with_nonce(
-        &mut self,
-        client_id: &str,
-        nonce: &str,
-    ) -> Result<(), String> {
-        #[cfg(feature = "hosted-page")]
-        self.begin();
-        crate::forward_to_host!("auth", "start_google_auth_with_nonce", { "client_id": client_id, "nonce": nonce });
-        #[allow(unreachable_code, reason = "A hosted page has already returned.")]
-        {
-            let _ = (client_id, nonce);
-            Ok(())
-        }
-    }
-
-    /// Sign in with Apple on an iOS host. Inert in a browser.
-    pub fn start_apple_auth(&mut self, state: &str, nonce: &str) -> Result<(), String> {
-        #[cfg(feature = "hosted-page")]
-        self.begin();
-        crate::forward_to_host!("auth", "start_apple_auth", { "state": state, "nonce": nonce });
-        #[allow(unreachable_code, reason = "A hosted page has already returned.")]
-        {
-            let _ = (state, nonce);
-            Ok(())
-        }
-    }
-
-    /// Sign in with Apple through a Custom Tab on an Android host. Inert in a
-    /// browser.
-    pub fn start_apple_auth_in_browser(
-        &mut self,
-        start_url: &str,
-        return_url: &str,
-    ) -> Result<(), String> {
-        #[cfg(feature = "hosted-page")]
-        self.begin();
-        crate::forward_to_host!("auth", "start_apple_auth_in_browser", { "start_url": start_url, "return_url": return_url });
-        #[allow(unreachable_code, reason = "A hosted page has already returned.")]
-        {
-            let _ = (start_url, return_url);
-            Ok(())
-        }
-    }
-
-    /// The credential the host's sign-in returned, once.
-    pub fn poll_auth_result(&mut self) -> Result<Option<String>, String> {
-        #[cfg(feature = "hosted-page")]
-        if let Some(result) = crate::hosted::page::take_auth_result() {
-            self.started = None;
-            return result.map(Some);
-        }
-        Ok(None)
-    }
-
-    /// True from a start until the host's sign-in ends. The host takes a
-    /// moment to report that it is waiting, so a start counts as waiting for
-    /// a few seconds even before it does.
-    pub fn is_auth_awaiting(&mut self) -> bool {
-        #[cfg(feature = "hosted-page")]
-        {
-            let Some((at, seen)) = self.started else {
-                return false;
-            };
-            if crate::hosted::page::has_auth_result() {
-                return true;
-            }
-            let host =
-                crate::hosted::page::value("auth.awaiting").and_then(|v| v.as_bool()) == Some(true);
-            if host {
-                self.started = Some((at, true));
-                return true;
-            }
-            if !seen && js_sys::Date::now() - at < 3000.0 {
-                return true;
-            }
-            self.started = None;
-        }
-        false
-    }
-}
+#[cfg(any(target_os = "android", target_os = "ios"))]
+static PLUGIN: crate::native::Shared<AuthHandle> = crate::native::Shared::new();
 
 #[cfg(any(target_os = "android", target_os = "ios"))]
-impl Auth {
-    /// A handle that opens the platform plugin on first use. Public so code
-    /// outside a component (a `#[host]` function in a hosted app) can hold one;
-    /// in components, use [`crate::NativePlugins`].
-    pub fn new() -> Self {
-        Self { plugin: None }
-    }
+fn plugin() -> Result<&'static AuthHandle, String> {
+    PLUGIN.get(|| {
+        #[cfg(target_os = "android")]
+        return AuthHandle::new(AUTH_CLASS);
 
-    fn get_plugin(&mut self) -> Result<&AuthHandle, String> {
-        if self.plugin.is_none() {
-            #[cfg(target_os = "android")]
-            let created = AuthHandle::new(AUTH_CLASS)?;
-
-            #[cfg(target_os = "ios")]
+        #[cfg(target_os = "ios")]
+        {
             let created = AuthPlugin::new()
                 .map_err(|error| format!("Failed to create AuthPlugin: {error:?}"))?;
-            self.plugin = Some(created);
+            setNotifyFromRust(&created, crate::notify::swift_address())?;
+            Ok(created)
         }
-        Ok(self.plugin.as_ref().unwrap())
+    })
+}
+
+#[cfg(any(
+    target_os = "android",
+    target_os = "ios",
+    desktop,
+    target_arch = "wasm32"
+))]
+impl Auth {
+    /// A handle on the process-wide plugin, which is made on first use. Public
+    /// so code outside a component (a `#[host]` function in a hosted app) can
+    /// hold one; in components, use [`crate::NativePlugins`].
+    pub const fn new() -> Self {
+        Self
     }
 
-    /// Start Google Sign-In against the caller's own Google Cloud project.
-    ///
-    /// `server_client_id` is the **web** client id from that project's
-    /// credentials page — the one ending `.apps.googleusercontent.com`, not the
-    /// Android client id. Credential Manager checks it against an Android
-    /// client registered in the same project for this app's package name and
-    /// signing certificate, so an id from someone else's project cannot work
-    /// however well formed it is. That is why it is a parameter: a library
-    /// carrying its own would only ever authenticate the app it was written
-    /// for.
-    ///
-    /// This returns as soon as the system sign-in UI has been requested. Poll
-    /// [`poll_auth_result`](Auth::poll_auth_result) until it returns a token, or
-    /// until [`is_auth_awaiting`](Auth::is_auth_awaiting) becomes false when the
-    /// user cancels or the platform refuses the request.
-    ///
-    /// A wrong or unregistered id fails the same way a missing account does,
-    /// with no credential and no explanation, so check the registration first
-    /// when the flow ends without a token.
-    #[cfg(target_os = "android")]
-    pub fn start_google_auth(&mut self, server_client_id: &str) -> Result<(), String> {
-        if server_client_id.trim().is_empty() {
-            return Err("A Google server client id is required for sign-in".to_string());
-        }
-        let plugin = self.get_plugin()?;
-        plugin.call_unit_str("startGoogleAuthFromRust", server_client_id)
-    }
-
-    /// Starts Google sign-in like [`start_google_auth`](Auth::start_google_auth),
-    /// binding the ID token to `nonce`: Credential Manager puts it in the
-    /// token's `nonce` claim, so the server can accept the token once, for the
-    /// sign-in it issued the nonce for, and refuse a replayed one.
-    ///
-    /// Pass the nonce exactly as the server will compare it. An empty nonce is
-    /// an error; to sign in without one, call `start_google_auth`.
-    ///
-    /// On iOS the same call runs Google's browser flow with the **iOS** client
-    /// id; desktop does nothing and returns `Ok(())`.
-    #[cfg(target_os = "android")]
-    pub fn start_google_auth_with_nonce(
-        &mut self,
-        server_client_id: &str,
-        nonce: &str,
-    ) -> Result<(), String> {
-        if server_client_id.trim().is_empty() {
-            return Err("A Google server client id is required for sign-in".to_string());
-        }
-        if nonce.trim().is_empty() {
-            return Err("A Google sign-in nonce must not be empty".to_string());
-        }
-        let plugin = self.get_plugin()?;
-        plugin.call_unit_str_str("startGoogleAuthWithNonceFromRust", server_client_id, nonce)
-    }
-
-    /// Start Google sign-in in the system's authentication browser
-    /// (`ASWebAuthenticationSession`), never the app's WebView, where Google
-    /// refuses OAuth.
-    ///
-    /// `ios_client_id` is the **iOS** OAuth client id from the caller's Google
-    /// Cloud project (`<id>.apps.googleusercontent.com`, created for the app's
-    /// bundle id), not the web one Android takes: Google redirects an iOS
-    /// client only to its reversed id, `com.googleusercontent.apps.<id>`, which
-    /// the session catches without the app declaring the scheme. The flow is
-    /// Google's authorization code with PKCE, exchanged on the device for an ID
-    /// token whose audience is the iOS client, so the server must accept that
-    /// audience beside the web one.
-    ///
-    /// Poll [`poll_auth_result`](Auth::poll_auth_result) for the ID token, as
-    /// on Android.
-    #[cfg(target_os = "ios")]
-    pub fn start_google_auth(&mut self, ios_client_id: &str) -> Result<(), String> {
-        self.start_google_auth_ios(ios_client_id, None)
-    }
-
-    /// Starts Google sign-in like [`start_google_auth`](Auth::start_google_auth),
-    /// with `nonce` in the authorization request: Google signs it, as given,
-    /// into the ID token's `nonce` claim, so the server can accept the token
-    /// once. An empty nonce is an error.
-    #[cfg(target_os = "ios")]
-    pub fn start_google_auth_with_nonce(
-        &mut self,
-        ios_client_id: &str,
-        nonce: &str,
-    ) -> Result<(), String> {
-        if nonce.trim().is_empty() {
-            return Err("A Google sign-in nonce must not be empty".to_string());
-        }
-        self.start_google_auth_ios(ios_client_id, Some(nonce))
-    }
-
-    #[cfg(target_os = "ios")]
-    fn start_google_auth_ios(
-        &mut self,
-        client_id: &str,
-        nonce: Option<&str>,
-    ) -> Result<(), String> {
-        let client_id = client_id.trim();
-        if !is_oauth_client_id(client_id) {
-            return Err(
-                "Google sign-in on iOS needs the iOS OAuth client id (<id>.apps.googleusercontent.com)"
-                    .to_string(),
-            );
-        }
-        let request = google_request_json(client_id, nonce);
-        let plugin = self.get_plugin()?;
-        _ = startGoogleAuthFromRust(plugin, request)?;
+    /// Construct the native plugin without starting a sign-in, so the first
+    /// sign-in opens at once. Nothing to do on the targets without one.
+    pub fn prepare(&self) -> Result<(), String> {
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        plugin()?;
         Ok(())
     }
 
-    /// Start Sign in with Apple on Android, where there is no Apple account
-    /// to ask: Apple's web sign-in opens in a Custom Tab at `start_url`, and
-    /// the server sends the app back with an App Link starting with
-    /// `return_url`.
+    /// Google sign-in against the caller's own Google Cloud project.
     ///
-    /// The attempt ends when the app is in front again. [`poll_auth_result`]
-    /// then gives the whole returning link (the server's one-time code is in
-    /// its query), or `None` when the user came back any other way: closing
-    /// the tab, Back, or a link that never reached the app because Android has
-    /// not verified the App Link.
+    /// On Android `client_id` is the **web** client id from that project's
+    /// credentials page (ending `.apps.googleusercontent.com`), not the Android
+    /// one: Credential Manager checks it against an Android client registered
+    /// in the same project for this app's package and signing certificate, so
+    /// an id from someone else's project cannot work however well formed it
+    /// is. That is why it is a parameter: a library carrying its own would only
+    /// ever authenticate the app it was written for. A wrong or unregistered
+    /// id fails like a missing account, with an error that says nothing about
+    /// the id, so check the registration first when sign-in fails.
+    ///
+    /// On iOS it is the **iOS** OAuth client id from the same project, created
+    /// for the app's bundle id. Google refuses OAuth in the app's WebView, so
+    /// the flow runs in the system's authentication browser
+    /// (`ASWebAuthenticationSession`): Google's authorization code with PKCE,
+    /// redirected to the reversed client id, which the session catches without
+    /// the app declaring the scheme, and exchanged on the device for an ID
+    /// token whose audience is the iOS client. The server must accept that
+    /// audience beside the web one.
+    pub async fn sign_in_with_google(&self, client_id: &str) -> Result<Option<String>, String> {
+        google(client_id, None).await
+    }
+
+    /// [`sign_in_with_google`](Auth::sign_in_with_google), binding the ID token
+    /// to `nonce`: Credential Manager on Android, and Google's authorization
+    /// endpoint on iOS, write it as given into the token's `nonce` claim, so
+    /// the server can accept the token once, for the sign-in it issued the
+    /// nonce for, and refuse a replayed one. An empty nonce is an error.
+    pub async fn sign_in_with_google_nonce(
+        &self,
+        client_id: &str,
+        nonce: &str,
+    ) -> Result<Option<String>, String> {
+        if nonce.trim().is_empty() {
+            return Err("A Google sign-in nonce must not be empty".to_string());
+        }
+        google(client_id, Some(nonce)).await
+    }
+
+    /// Sign in with Apple through the system sheet, with a fresh `state` and
+    /// `nonce` the server issued and stored. iOS only: Android has no Apple
+    /// account to ask, and answers `Err` pointing to
+    /// [`sign_in_with_apple_in_browser`](Auth::sign_in_with_apple_in_browser).
+    pub async fn sign_in_with_apple(
+        &self,
+        state: &str,
+        nonce: &str,
+    ) -> Result<Option<String>, String> {
+        #[cfg(all(feature = "hosted-page", target_arch = "wasm32"))]
+        return on_host(
+            "start_apple_auth",
+            serde_json::json!({ "state": state, "nonce": nonce }),
+        )
+        .await;
+
+        #[cfg(target_os = "ios")]
+        {
+            if state.trim().is_empty() || nonce.trim().is_empty() {
+                return Err("Apple sign-in requires a non-empty state and nonce".to_string());
+            }
+            let request = serde_json::json!({ "state": state, "nonce": nonce }).to_string();
+            sign_in(move |plugin| {
+                _ = startAppleAuthFromRust(plugin, request)?;
+                Ok(())
+            })
+            .await
+        }
+
+        #[cfg(target_os = "android")]
+        {
+            let _ = (state, nonce);
+            Err("The Sign in with Apple sheet is iOS only; on Android, use sign_in_with_apple_in_browser".to_string())
+        }
+
+        #[cfg(not(any(
+            target_os = "android",
+            target_os = "ios",
+            all(feature = "hosted-page", target_arch = "wasm32")
+        )))]
+        {
+            let _ = (state, nonce);
+            Err(unavailable("Sign in with Apple"))
+        }
+    }
+
+    /// Sign in with Apple on Android: Apple's web sign-in opens in a Custom Tab
+    /// at `start_url`, and the server sends the app back with an App Link
+    /// starting with `return_url`.
+    ///
+    /// The attempt ends when the app is in front again: with the whole
+    /// returning link (the server's one-time code is in its query), or with
+    /// `Ok(None)` when the user came back any other way (closing the tab,
+    /// Back, or a link that never reached the app because Android has not
+    /// verified the App Link), or when Android recreated the Activity
+    /// meanwhile.
     ///
     /// `return_url` is the link without a query, such as
     /// `https://example.com/open`. The app must claim it (`[deep_links]` in
@@ -350,135 +265,194 @@ impl Auth {
     /// The plain link stays the app's own; only a link to that path with a
     /// query ends the attempt.
     ///
-    /// [`poll_auth_result`]: Auth::poll_auth_result
-    #[cfg(target_os = "android")]
-    pub fn start_apple_auth_in_browser(
-        &mut self,
+    /// Android only: iOS answers `Err` pointing to
+    /// [`sign_in_with_apple`](Auth::sign_in_with_apple).
+    pub async fn sign_in_with_apple_in_browser(
+        &self,
         start_url: &str,
         return_url: &str,
-    ) -> Result<(), String> {
-        if !(start_url.starts_with("https://") || start_url.starts_with("http://")) {
-            return Err("Sign in with Apple needs an http(s) start URL".to_string());
+    ) -> Result<Option<String>, String> {
+        #[cfg(all(feature = "hosted-page", target_arch = "wasm32"))]
+        return on_host(
+            "start_apple_auth_in_browser",
+            serde_json::json!({ "start_url": start_url, "return_url": return_url }),
+        )
+        .await;
+
+        #[cfg(target_os = "android")]
+        {
+            if !(start_url.starts_with("https://") || start_url.starts_with("http://")) {
+                return Err("Sign in with Apple needs an http(s) start URL".to_string());
+            }
+            if !return_url.contains("://") || return_url.contains('?') {
+                return Err(
+                    "Sign in with Apple needs an absolute return URL without a query".to_string(),
+                );
+            }
+            sign_in(|plugin| {
+                plugin.call_unit_str_str("startAppleAuthFromRust", start_url, return_url)
+            })
+            .await
         }
-        if !return_url.contains("://") || return_url.contains('?') {
+
+        #[cfg(target_os = "ios")]
+        {
+            let _ = (start_url, return_url);
+            Err("Sign in with Apple in a browser tab is for Android; on iOS, use sign_in_with_apple".to_string())
+        }
+
+        #[cfg(not(any(
+            target_os = "android",
+            target_os = "ios",
+            all(feature = "hosted-page", target_arch = "wasm32")
+        )))]
+        {
+            let _ = (start_url, return_url);
+            Err(unavailable("Sign in with Apple"))
+        }
+    }
+}
+
+/// Both Google sign-ins; `nonce` is already checked non-empty.
+#[cfg(any(
+    target_os = "android",
+    target_os = "ios",
+    desktop,
+    target_arch = "wasm32"
+))]
+async fn google(client_id: &str, nonce: Option<&str>) -> Result<Option<String>, String> {
+    #[cfg(all(feature = "hosted-page", target_arch = "wasm32"))]
+    return match nonce {
+        Some(nonce) => {
+            on_host(
+                "start_google_auth_with_nonce",
+                serde_json::json!({ "client_id": client_id, "nonce": nonce }),
+            )
+            .await
+        }
+        None => {
+            on_host(
+                "start_google_auth",
+                serde_json::json!({ "client_id": client_id }),
+            )
+            .await
+        }
+    };
+
+    #[cfg(target_os = "android")]
+    {
+        if client_id.trim().is_empty() {
+            return Err("A Google server client id is required for sign-in".to_string());
+        }
+        sign_in(|plugin| match nonce {
+            Some(nonce) => {
+                plugin.call_unit_str_str("startGoogleAuthWithNonceFromRust", client_id, nonce)
+            }
+            None => plugin.call_unit_str("startGoogleAuthFromRust", client_id),
+        })
+        .await
+    }
+
+    #[cfg(target_os = "ios")]
+    {
+        let client_id = client_id.trim();
+        if !is_oauth_client_id(client_id) {
             return Err(
-                "Sign in with Apple needs an absolute return URL without a query".to_string(),
+                "Google sign-in on iOS needs the iOS OAuth client id (<id>.apps.googleusercontent.com)"
+                    .to_string(),
             );
         }
-        let plugin = self.get_plugin()?;
-        plugin.call_unit_str_str("startAppleAuthFromRust", start_url, return_url)
+        let request = google_request_json(client_id, nonce);
+        sign_in(move |plugin| {
+            _ = startGoogleAuthFromRust(plugin, request)?;
+            Ok(())
+        })
+        .await
     }
 
-    /// Starts Apple Sign-In with a fresh state and nonce issued by the server.
+    #[cfg(not(any(
+        target_os = "android",
+        target_os = "ios",
+        all(feature = "hosted-page", target_arch = "wasm32")
+    )))]
+    {
+        let _ = (client_id, nonce);
+        Err(unavailable("Google sign-in"))
+    }
+}
+
+/// Why a flow fails at once on desktop and in a browser.
+#[cfg(all(
+    any(desktop, target_arch = "wasm32"),
+    not(all(feature = "hosted-page", target_arch = "wasm32"))
+))]
+fn unavailable(flow: &str) -> String {
+    format!(
+        "{flow} is not available here: desktop has no native sign-in, and in a browser g3-auth runs the web flows"
+    )
+}
+
+/// Start an attempt with `start` (which resets the native slots), then wait
+/// for it to settle.
+#[cfg(any(target_os = "android", target_os = "ios"))]
+async fn sign_in(
+    start: impl FnOnce(&'static AuthHandle) -> Result<(), String>,
+) -> Result<Option<String>, String> {
+    let plugin = plugin()?;
+    crate::notify::request("auth", "result", || start(plugin), || take_outcome(plugin)).await?
+}
+
+/// The settled attempt's outcome, once: `Ok(None)` while it is still open.
+///
+/// The state is read first: the native side stores the result and goes idle
+/// together, under one lock, so an idle state read before an empty result
+/// means the attempt ended without one (a cancel). Read the other way round, a
+/// result stored between the two reads would look like a cancel.
+#[cfg(any(target_os = "android", target_os = "ios"))]
+fn take_outcome(plugin: &AuthHandle) -> Result<Option<Result<Option<String>, String>>, String> {
+    #[cfg(target_os = "android")]
+    let (state, error, result) = (
+        plugin.call_string("getAuthState")?,
+        plugin.call_string("getPendingError")?,
+        plugin.call_string("getPendingResult")?,
+    );
     #[cfg(target_os = "ios")]
-    pub fn start_apple_auth(&mut self, state: &str, nonce: &str) -> Result<(), String> {
-        if state.trim().is_empty() || nonce.trim().is_empty() {
-            return Err("Apple sign-in requires a non-empty state and nonce".to_string());
-        }
-        let request = serde_json::json!({ "state": state, "nonce": nonce }).to_string();
-        let plugin = self.get_plugin()?;
-        _ = startAppleAuthFromRust(plugin, request)?;
-        Ok(())
+    let (state, error, result) = (
+        getAuthState(plugin)?,
+        getPendingError(plugin)?,
+        getPendingResult(plugin)?,
+    );
+    if let Some(error) = error {
+        return Ok(Some(Err(error)));
     }
-
-    /// Poll for the native sign-in result.
-    ///
-    /// Returns `Ok(None)` while awaiting, or the platform credential when one
-    /// arrives. Google sign-in, on either platform, returns an ID token. Apple
-    /// on iOS returns a JSON object containing `identity_token` and, on the
-    /// first authorization, any email and display name Apple supplied; Apple on
-    /// Android returns the App Link the server sent the app back with.
-    ///
-    /// A sign-in that failed (a missing entitlement, a failed token exchange)
-    /// is an `Err` with the platform's reason, once. One the user cancelled
-    /// ends with no result and no error.
-    pub fn poll_auth_result(&mut self) -> Result<Option<String>, String> {
-        let plugin = self.get_plugin()?;
-
-        #[cfg(target_os = "android")]
-        {
-            if let Some(error) = plugin.call_string("getPendingError")? {
-                return Err(error);
-            }
-            plugin.call_string("getPendingResult")
-        }
-
-        #[cfg(target_os = "ios")]
-        {
-            if let Some(error) = getPendingError(plugin)? {
-                return Err(error);
-            }
-            Ok(getPendingResult(plugin)?)
-        }
+    if let Some(credential) = result {
+        return Ok(Some(Ok(Some(credential))));
     }
-
-    /// Returns true while waiting for native sign-in to complete.
-    pub fn is_auth_awaiting(&mut self) -> bool {
-        let Ok(plugin) = self.get_plugin() else {
-            return false;
-        };
-
-        #[cfg(target_os = "android")]
-        let state = plugin.call_string("getAuthState").ok().flatten();
-
-        #[cfg(target_os = "ios")]
-        let state = getAuthState(plugin).ok().flatten();
-        state.as_deref() == Some("awaiting")
+    if state.as_deref() == Some("awaiting") {
+        return Ok(None);
     }
+    Ok(Some(Ok(None)))
 }
 
-#[cfg(desktop)]
-impl Auth {
-    /// A handle that opens the platform plugin on first use. Public so code
-    /// outside a component (a `#[host]` function in a hosted app) can hold one;
-    /// in components, use [`crate::NativePlugins`].
-    pub fn new() -> Self {
-        Self
-    }
-
-    /// No-op Apple sign-in request for desktop builds.
-    pub fn start_apple_auth(&mut self, _state: &str, _nonce: &str) -> Result<(), String> {
-        Ok(())
-    }
-
-    /// Inert: desktop has no native Google sign-in.
-    pub fn start_google_auth(&mut self, _client_id: &str) -> Result<(), String> {
-        Ok(())
-    }
-
-    /// Inert: desktop has no native Google sign-in.
-    pub fn start_google_auth_with_nonce(
-        &mut self,
-        _server_client_id: &str,
-        _nonce: &str,
-    ) -> Result<(), String> {
-        Ok(())
-    }
-
-    /// Inert: desktop has no Custom Tab flow.
-    pub fn start_apple_auth_in_browser(
-        &mut self,
-        _start_url: &str,
-        _return_url: &str,
-    ) -> Result<(), String> {
-        Ok(())
-    }
-
-    /// Returns no result because desktop authentication is not implemented.
-    pub fn poll_auth_result(&mut self) -> Result<Option<String>, String> {
-        Ok(None)
-    }
-
-    /// Returns false because desktop authentication never enters a waiting state.
-    pub fn is_auth_awaiting(&mut self) -> bool {
-        false
-    }
-}
-
-impl Default for Auth {
-    fn default() -> Self {
-        Self::new()
-    }
+/// A sign-in run by the hosted page's host: forward the start, then wait for
+/// the host's answer, which its event stream carries for every attempt (a
+/// credential, `null` for a cancel, or `{"error": …}`) and which wakes
+/// `("auth", "result")`.
+#[cfg(all(feature = "hosted-page", target_arch = "wasm32"))]
+async fn on_host(method: &'static str, args: serde_json::Value) -> Result<Option<String>, String> {
+    // An answer an earlier attempt left behind, which nobody awaited, is not
+    // this attempt's.
+    while crate::hosted::page::take_auth_result().is_some() {}
+    crate::notify::request(
+        "auth",
+        "result",
+        || {
+            crate::hosted::page::command("auth", method, args);
+            Ok(())
+        },
+        || Ok(crate::hosted::page::take_auth_result()),
+    )
+    .await?
 }
 
 #[cfg(test)]

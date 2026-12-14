@@ -22,18 +22,44 @@ import org.json.JSONObject
  * (one distributed outside Play) gets this module and its manifest.
  *
  * Errors come back as a JSON object carrying `error`.
+ *
+ * The installer's answer arrives later, as a broadcast. It is stored for Rust
+ * to read, and Rust is told (`notify`, see the crate's `docs/callbacks.md`):
+ * the updater's state is Rust's, and this is one of its steps.
  */
 class UpdaterInstallPlugin(private val activity: Activity) {
     companion object {
+        private const val PLUGIN = "updater"
         private const val ACTION_STATUS = "dev.dioxus.g3_native_plugins.updater.INSTALL_STATUS"
 
         // Static, so a status that arrives after the Activity was recreated
-        // still reaches the plugin Rust polls.
+        // still reaches the plugin Rust reads.
         @Volatile private var status: String = "none"
         @Volatile private var message: String? = null
         @Volatile private var receiverRegistered = false
-    }
 
+        /** Bound to Rust by the crate's Android bridge when it loads this class. */
+        @JvmStatic external fun notifyRust(plugin: String, kind: String)
+
+        /** Wake whatever in Rust waits on `kind`; nothing before Rust is loaded. */
+        private fun notify(kind: String) {
+            try {
+                notifyRust(PLUGIN, kind)
+            } catch (_: UnsatisfiedLinkError) {
+            }
+        }
+
+        /**
+         * Store where the install has got, then tell Rust, which reads it
+         * into the updater's state. Both fields before the notify, since
+         * Rust reads them together.
+         */
+        private fun report(newStatus: String, newMessage: String? = null) {
+            message = newMessage
+            status = newStatus
+            notify("state")
+        }
+    }
 
     private fun errorJson(text: String): String = JSONObject().put("error", text).toString()
 
@@ -58,16 +84,19 @@ class UpdaterInstallPlugin(private val activity: Activity) {
             try {
                 activity.startActivity(intent)
             } catch (failure: Exception) {
-                status = "failed"
-                message = "Could not open the install settings: " +
-                    (failure.message ?: failure.javaClass.simpleName)
+                report(
+                    "failed",
+                    "Could not open the install settings: " +
+                        (failure.message ?: failure.javaClass.simpleName),
+                )
             }
         }
     }
 
     /**
      * Hand the APK, already verified by Rust, to the system installer. The
-     * outcome arrives later as a broadcast; Rust polls [installStatusFromRust].
+     * outcome arrives later as a broadcast, which [report]s it for
+     * [installStatusFromRust] to read.
      */
     fun installFromRust(path: String): String {
         val file = File(path)
@@ -135,8 +164,10 @@ class UpdaterInstallPlugin(private val activity: Activity) {
                             intent.getParcelableExtra(Intent.EXTRA_INTENT)
                         }
                         if (confirm == null) {
-                            status = "failed"
-                            message = "The system asked to confirm the install but gave no screen to do it"
+                            report(
+                                "failed",
+                                "The system asked to confirm the install but gave no screen to do it",
+                            )
                         } else {
                             confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             // onReceive runs on the main thread, where an
@@ -144,19 +175,21 @@ class UpdaterInstallPlugin(private val activity: Activity) {
                             try {
                                 context.startActivity(confirm)
                             } catch (failure: Exception) {
-                                status = "failed"
-                                message = "Could not show the install confirmation: " +
-                                    (failure.message ?: failure.javaClass.simpleName)
+                                report(
+                                    "failed",
+                                    "Could not show the install confirmation: " +
+                                        (failure.message ?: failure.javaClass.simpleName),
+                                )
                             }
                         }
                     }
-                    PackageInstaller.STATUS_SUCCESS -> status = "success"
-                    PackageInstaller.STATUS_FAILURE_ABORTED -> status = "aborted"
-                    else -> {
-                        status = "failed"
-                        message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
-                            ?: "The install failed (status $code)"
-                    }
+                    PackageInstaller.STATUS_SUCCESS -> report("success")
+                    PackageInstaller.STATUS_FAILURE_ABORTED -> report("aborted")
+                    else -> report(
+                        "failed",
+                        intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
+                            ?: "The install failed (status $code)",
+                    )
                 }
             }
         }

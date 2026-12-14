@@ -28,12 +28,14 @@ import org.json.JSONObject
  * two routes the deep-links plugin reads, for the same reason: neither reaches
  * the WebView, and `onNewIntent` cannot be overridden from a library. Button
  * presses that do not open the app arrive at [ActionReceiver] instead. All of
- * them land in one persisted queue that Rust drains.
+ * them land in one persisted queue, and Rust is told each time one is stored
+ * ([notify], see the crate's `docs/callbacks.md`); it reads the queue then.
  *
  * Commands answer null, or a JSON object carrying `error`.
  */
 class NotificationsPlugin(private val activity: Activity) {
     companion object {
+        private const val PLUGIN = "notifications"
         private const val REQUEST_PERMISSION = 7403
         private const val ASKED = "asked"
         // The Activity the new-intent listener is on. Android can recreate
@@ -42,6 +44,21 @@ class NotificationsPlugin(private val activity: Activity) {
         // never hear another Intent.
         private var listenerOwner = WeakReference<Activity>(null)
         private val requestKeys = AtomicInteger()
+
+        /** Bound to Rust by the crate's Android bridge when it loads this class. */
+        @JvmStatic external fun notifyRust(plugin: String, kind: String)
+
+        /**
+         * Wake whatever in Rust waits on `kind`. Receivers and the service call
+         * it too, and may run in a process whose Rust library is not loaded:
+         * then it does nothing, and what they stored waits for the next read.
+         */
+        internal fun notify(kind: String) {
+            try {
+                notifyRust(PLUGIN, kind)
+            } catch (_: UnsatisfiedLinkError) {
+            }
+        }
     }
 
     private val context: Context = activity.applicationContext
@@ -144,12 +161,21 @@ class NotificationsPlugin(private val activity: Activity) {
             .edit().putBoolean(ASKED, true).apply()
     }
 
+    /**
+     * Ask, and notify `permissions` once there is an answer to read: when the
+     * user answers, or at once when there is nothing to ask. Every way out
+     * notifies, since Rust waits for it.
+     */
     fun requestPermissionsFromRust() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            notify("permissions")
+            return
+        }
         val permission = Manifest.permission.POST_NOTIFICATIONS
         val owner = activity as? ComponentActivity
         // Marked before the post, so a check straight after this call already
-        // sees the request rather than the last answer.
+        // sees the request rather than the last answer. A second request while
+        // one is open adds nothing: the open one notifies when answered.
         if (owner != null) {
             synchronized(this) {
                 if (requesting) return
@@ -159,14 +185,16 @@ class NotificationsPlugin(private val activity: Activity) {
         activity.runOnUiThread {
             if (activity.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED) {
                 requesting = false
+                notify("permissions")
                 return@runOnUiThread
             }
             if (owner == null) {
                 // Without the result registry the answer lands on
                 // onRequestPermissionsResult, which a library cannot override,
-                // so the ask is recorded now and Rust polls.
+                // so the ask is recorded now and Rust reads the state as it is.
                 activity.requestPermissions(arrayOf(permission), REQUEST_PERMISSION)
                 recordAsked()
+                notify("permissions")
                 return@runOnUiThread
             }
             // A key per request, unregistered once it answers. A request cut
@@ -183,6 +211,7 @@ class NotificationsPlugin(private val activity: Activity) {
                 if (results.isNotEmpty()) recordAsked()
                 requesting = false
                 launcher.unregister()
+                notify("permissions")
             }
             try {
                 launcher.launch(arrayOf(permission))
@@ -191,6 +220,7 @@ class NotificationsPlugin(private val activity: Activity) {
                 // the app; nothing was asked, so nothing stays in flight.
                 requesting = false
                 launcher.unregister()
+                notify("permissions")
             }
         }
     }

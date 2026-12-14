@@ -20,12 +20,12 @@ platform shows up as nothing happening at runtime, not as a compile error.
 | `app-info` | yes | iOS only | no | Installed package identifier, version and native build. Returns `None` on macOS/web/server. No provider is needed. |
 | `appearance` | yes | not needed | not needed | The system's dark-mode setting, which an Android WebView reports wrongly, and the system-bar icon color for an edge-to-edge page. Elsewhere `None` and inert: the page's own media query is right. |
 | `camera-microphone` | yes | iOS only | n/a | Permission state, prompting, and the Settings escape hatch around `getUserMedia`. Not a capture API. |
-| `clipboard` | yes | iOS; macOS copies | yes | Copy plus a share sheet. On desktop copying is real on Windows, macOS and Linux, and Windows opens its own Share sheet; macOS and Linux have none here, so `share` copies. `has_share_sheet()` says which happened. |
-| `auth` | yes | iOS only | no | Both providers on both platforms, each optionally bound to a server nonce. Android: Google through Credential Manager; Apple's web sign-in in a Custom Tab, handed back by an App Link (`start_apple_auth_in_browser`). iOS: the Sign in with Apple sheet; Google in `ASWebAuthenticationSession` with the app's **iOS** OAuth client (authorization code + PKCE), never the app's WebView. macOS is inert. |
-| `external-url` | yes | iOS only | yes | Opens the system browser. macOS is inert. |
+| `clipboard` | yes | iOS; macOS copies | yes | Copy plus a share sheet. On desktop copying is real on Windows, macOS and Linux, and Windows opens its own Share sheet; macOS and Linux have none here, so `share` copies. `has_share_sheet()` says which happened. On the web a refusal (no permission, no user gesture, a dismissed sheet) is an `Err`. |
+| `auth` | yes | iOS only | no | Both providers on both platforms, each optionally bound to a server nonce. Android: Google through Credential Manager; Apple's web sign-in in a Custom Tab, handed back by an App Link (`sign_in_with_apple_in_browser`). iOS: the Sign in with Apple sheet; Google in `ASWebAuthenticationSession` with the app's **iOS** OAuth client (authorization code + PKCE), never the app's WebView. Each sign-in is an `async fn`; a flow a platform lacks answers `Err` there. macOS is inert (`Err`). |
+| `external-url` | yes | yes | yes | Opens the system browser, or the app for the URL's scheme. Windows, macOS and Linux use the desktop's own handler, and refuse paths and `file:` URLs. The web opens a new tab. |
 | `geolocation` | yes | iOS only | n/a | Start-and-poll position requests and the runtime permission prompt. Web is inert on purpose: use `navigator.geolocation`. |
 | `back-button` | yes | iOS only | no | The back *event*, whatever raises it: Android's system back, an iOS left-edge swipe. |
-| `deep-links` | yes | iOS only | n/a | Receives the URL a universal link, App Link, or custom scheme opened the app with. |
+| `deep-links` | yes | iOS only | n/a | Receives the URL a universal link, App Link, or custom scheme opened the app with, through an awaited `next_link()`. |
 | `in-app-purchases` | yes | iOS only | n/a | Products, purchases, subscriptions, and restore. Play Billing and StoreKit 2. |
 | `safe-area` | yes | inert: use `env()` | inert: use `env()` | The status bar, cutout and gesture-bar insets of an edge-to-edge page, as CSS variables g3-ui reads; and hiding the system bars. Started by the provider. The variables are set only on Android; iOS and browsers leave them unset and report `env(safe-area-inset-*)` correctly. |
 | `storage` | yes | yes | yes\* | Key-value storage. Keystore AES-GCM / Keychain; on Windows and macOS, AES-GCM in a file under a key Credential Manager or the Keychain keeps. Linux reports an error. \*Web is `localStorage` and **not** encrypted. |
@@ -37,8 +37,8 @@ platform shows up as nothing happening at runtime, not as a compile error.
 
 Desktop (Windows, macOS and Linux) has a `NativePlugins` like every other
 target, so one call site serves all of them. Its plugins are inert there
-except the clipboard, the updater, and storage, which stores on Windows and
-macOS and reports an error on Linux rather than pretend to store.
+except the clipboard, external URLs, the updater, and storage, which stores on
+Windows and macOS and reports an error on Linux rather than pretend to store.
 
 The `deep_links` module's metadata builders are not feature-gated and build
 everywhere, including on the server. Only receiving a link needs the
@@ -172,23 +172,36 @@ fn App() -> Element {
 use dioxus::prelude::*;
 use g3_native_plugins::NativePlugins;
 
-let mut plugins = use_context::<NativePlugins>();
-plugins.clipboard.write().copy_to_clipboard("Invite copied".to_string())?;
-plugins.clipboard.write().share("Join my game".to_string())?;
+let clipboard = use_context::<NativePlugins>().clipboard;
+spawn(async move {
+    clipboard.copy_to_clipboard("Invite copied".to_string()).await?;
+    clipboard.share("Join my game".to_string()).await?;
+    Ok::<_, String>(())
+});
 ```
+
+Both are `async fn`s because the browser's Clipboard and Web Share APIs answer
+with a promise, and a refusal only shows when it settles: no clipboard
+permission, a call that did not come from a user gesture, or a share sheet the
+user dismissed is an `Err` naming the browser's reason (`NotAllowedError`,
+`AbortError`). Everywhere else they finish at once. Every handle is the same
+process-wide clipboard, so the handle is `Copy`: take it out of the context and
+move it into the task.
 
 The web implementation uses the browser Clipboard and Web Share APIs. Android and iOS use the bundled Manganis FFI plugin sources under `src/android` and `src/ios`. Desktop copies through [arboard](https://crates.io/crates/arboard), and on Windows shares through the system Share sheet for the active window.
 
 Where there is no share sheet (a browser without Web Share, such as desktop Firefox, and macOS and Linux desktop), `share` copies the text instead. Check `has_share_sheet()` to tell the user it was copied:
 
 ```rust,ignore
-let mut clipboard = plugins.clipboard.write();
-if clipboard.has_share_sheet() {
-    clipboard.share(text)?;
-} else {
-    clipboard.copy_to_clipboard(link)?;
-    // say "Link copied"
-}
+spawn(async move {
+    if clipboard.has_share_sheet() {
+        clipboard.share(text).await?;
+    } else {
+        clipboard.copy_to_clipboard(link).await?;
+        // say "Link copied"
+    }
+    Ok::<_, String>(())
+});
 ```
 
 ## Auth
@@ -196,41 +209,51 @@ if clipboard.has_share_sheet() {
 Enable the `auth` feature to expose platform auth helpers:
 
 ```rust,ignore
-let mut plugins = use_context::<NativePlugins>();
+let auth = use_context::<NativePlugins>().auth;
 
-#[cfg(target_os = "android")]
-// The web client id from your own Google Cloud project.
-plugins.auth.write().start_google_auth(GOOGLE_SERVER_CLIENT_ID)?;
+spawn(async move {
+    #[cfg(target_os = "android")]
+    // The web client id from your own Google Cloud project.
+    let outcome = auth.sign_in_with_google(GOOGLE_SERVER_CLIENT_ID).await;
 
-#[cfg(target_os = "ios")]
-// The iOS client id from the same project.
-plugins.auth.write().start_google_auth(GOOGLE_IOS_CLIENT_ID)?;
+    #[cfg(target_os = "ios")]
+    // The iOS client id from the same project.
+    let outcome = auth.sign_in_with_google(GOOGLE_IOS_CLIENT_ID).await;
 
-#[cfg(target_os = "ios")]
-plugins.auth.write().start_apple_auth(server_state, server_nonce)?;
+    // Or Apple: the sheet on iOS, a Custom Tab on Android (see below).
+    // let outcome = auth.sign_in_with_apple(&server_state, &server_nonce).await;
+    // let outcome = auth.sign_in_with_apple_in_browser(&start_url, &return_url).await;
 
-#[cfg(target_os = "android")]
-// Both from your server; see "Sign in with Apple on Android" below.
-plugins.auth.write().start_apple_auth_in_browser(&start_url, &return_url)?;
-
-// Every call returns as soon as the native account UI has been requested.
-if let Some(credential) = plugins.auth.write().poll_auth_result()? {
-    // Send the Google ID token or Apple credential to your server.
-} else if !plugins.auth.write().is_auth_awaiting() {
-    // The flow ended with neither a credential nor an error: the user cancelled.
-}
+    match outcome {
+        Ok(Some(credential)) => {
+            // Send the Google ID token or Apple credential to your server.
+        }
+        Ok(None) => {
+            // The user cancelled.
+        }
+        Err(error) => {
+            // A real failure, or a flow this platform does not have.
+        }
+    }
+});
 ```
 
-Sign-in is asynchronous on both platforms. Call `poll_auth_result()` from your
-UI flow until a credential arrives or `is_auth_awaiting()` becomes false. A
-successful poll consumes the credential, so it is returned only once. Google
-sign-in yields the ID token directly, on both platforms. Apple on iOS requires
-a fresh state and nonce issued and stored by your server before every request.
-Its result JSON contains `identity_token`, `authorization_code`, returned
-`state`, and, on the first authorization, any email and display name Apple
-supplied. Consume the stored challenge once, compare state, validate the token
-nonce, and exchange the authorization code with Apple before creating a local
-session. g3-auth's `GoogleSignIn` and `AppleSignIn` do all of this.
+Each sign-in is an `async fn` that ends when the attempt does: the native side
+tells Rust when it has settled, so nothing polls. `Ok(Some(credential))` is a
+sign-in, `Ok(None)` the user backing out, and `Err` a failure with the
+platform's reason. Every target has all four functions, so call sites build
+everywhere; a flow a platform does not have answers `Err` at once saying so
+(`sign_in_with_apple` is iOS only, `sign_in_with_apple_in_browser` Android
+only, and macOS and a plain browser have none). A hosted page forwards each
+call to its host. Starting a sign-in while another is open replaces it.
+
+Google sign-in yields the ID token directly, on both platforms. Apple on iOS
+requires a fresh state and nonce issued and stored by your server before every
+request. Its result JSON contains `identity_token`, `authorization_code`,
+returned `state`, and, on the first authorization, any email and display name
+Apple supplied. Consume the stored challenge once, compare state, validate the
+token nonce, and exchange the authorization code with Apple before creating a
+local session. g3-auth's `GoogleSignIn` and `AppleSignIn` do all of this.
 
 Sign in with Apple on iOS needs the `com.apple.developer.applesignin`
 entitlement (`["Default"]`): the Sign in with Apple capability on the App ID,
@@ -239,10 +262,9 @@ Without it no sheet appears and iOS answers the request at once with an
 unknown error (`com.apple.AuthenticationServices.AuthorizationError` 1000).
 The plugin reports that, and any other real failure such as a refused Google
 token exchange, as an error carrying the error's domain and code. Only the
-user backing out of the sheet ends a flow with neither a credential nor an
-error.
+user backing out of the sheet ends a flow with `Ok(None)`.
 
-`start_google_auth` takes the **web** client id on Android, from your own
+`sign_in_with_google` takes the **web** client id on Android, from your own
 Google Cloud project — the one ending `.apps.googleusercontent.com`, not the
 Android client id. It is a parameter rather than a crate constant because it
 names one project: Credential Manager checks it against an Android client
@@ -267,29 +289,29 @@ offered.
 
 To close the replay window on a Google ID token, issue a fresh nonce on the
 server, store it with the sign-in attempt, and start with
-`start_google_auth_with_nonce(client_id, &nonce)`. Credential Manager on
+`sign_in_with_google_nonce(client_id, &nonce)`. Credential Manager on
 Android, and Google's authorization endpoint on iOS, write the nonce as given
 into the token's `nonce` claim; the server checks it and consumes it once, as
-for Apple. `start_google_auth` is unchanged, for a server that does not issue
-nonces. Both are inert on macOS.
+for Apple. `sign_in_with_google` is unchanged, for a server that does not issue
+nonces. Both answer `Err` on macOS.
 
 ### Sign in with Apple on Android
 
 Android has no Apple account to ask, so Apple's own web sign-in runs in a
 Custom Tab (the browser, never the app's WebView), and your server sends the
-app back with an App Link. `start_apple_auth_in_browser(start_url,
+app back with an App Link. `sign_in_with_apple_in_browser(start_url,
 return_url)` opens `start_url` and ends the attempt when the app is in front
-again: `poll_auth_result()` then returns the link the app came back with,
-when it is `return_url` with a query, or `None` when the user came back any
-other way (closing the tab, Back). Hand the code in that link back to your
+again: with `Ok(Some(link))`, the link the app came back with, when it is
+`return_url` with a query, or `Ok(None)` when the user came back any other way
+(closing the tab, Back). Hand the code in that link back to your
 server together with a secret the app kept, never the code alone: anything can
 open a link. g3-auth's `AppleSignIn` does this with `/open` links.
 
 The app must claim `return_url` as a verified App Link (`[deep_links]` in
 `Dioxus.toml`, and an `assetlinks.json` Android has fetched): an unverified one
-opens as a web page and the attempt ends with `None`. The Activity must reuse
+opens as a web page and the attempt ends with `Ok(None)`. The Activity must reuse
 its instance for links (`dx` uses `singleTask`). If Android recreates the
-Activity while the tab is open, the attempt ends with `None`.
+Activity while the tab is open, the attempt ends with `Ok(None)`.
 
 ## Appearance
 
@@ -300,8 +322,8 @@ page already knows. Make the page follow it with `color-scheme`, which is
 what CSS `light-dark()` resolves against:
 
 ```rust,ignore
-let mut plugins = use_context::<NativePlugins>();
-if let Some(dark) = plugins.appearance.write().dark() {
+let appearance = use_context::<NativePlugins>().appearance;
+if let Some(dark) = appearance.dark() {
     // e.g. set `color-scheme: dark` or `light` on the root element
 }
 ```
@@ -313,7 +335,7 @@ scheme the page draws changes:
 
 ```rust,ignore
 // Dark icons on a light page, light icons on a dark one.
-let _ = plugins.appearance.write().set_dark_bar_icons(!page_is_dark);
+let _ = appearance.set_dark_bar_icons(!page_is_dark);
 ```
 
 ## Safe Area
@@ -339,26 +361,33 @@ set on iOS or the web**, and `set_bars_hidden` does nothing. Read them with
 Hidden bars report no inset, so hiding them gives the page the whole screen:
 
 ```rust,ignore
-let mut plugins = use_context::<NativePlugins>();
+let safe_area = use_context::<NativePlugins>().safe_area;
 // A swipe from the edge shows the bars for a moment.
-plugins.safe_area.write().set_bars_hidden(true)?;
+safe_area.set_bars_hidden(true)?;
 ```
 
 ## External URLs
 
 ```rust,ignore
-let mut plugins = use_context::<NativePlugins>();
-plugins.external_url.write().open("https://example.com")?;
+let external_url = use_context::<NativePlugins>().external_url;
+external_url.open("https://example.com")?;
 ```
+
+Android and iOS hand the URL to the system. Windows, macOS and Linux hand it
+to the desktop's handler (`url.dll`, `open`, `xdg-open`), and only a URL with
+a scheme other than `file:`: those handlers also open a bare path, and on
+Windows run an executable they are pointed at. A browser opens it in a new tab
+(`noopener`), so the app stays where it was. A hosted page asks its host. The
+call answers at once; the app does not hear what became of the URL.
 
 ## Storage
 
 ```rust,ignore
-let mut plugins = use_context::<NativePlugins>();
+let storage = use_context::<NativePlugins>().storage;
 
-plugins.storage.write().set("session", &token)?;
-let token = plugins.storage.write().get("session")?;
-plugins.storage.write().remove("session")?;
+storage.set("session", &token)?;
+let token = storage.get("session")?;
+storage.remove("session")?;
 ```
 
 ### Clearing it when an account is deleted
@@ -378,24 +407,27 @@ if let Err(error) = g3_native_plugins::clear_storage() {
 On iOS this matters more than it looks: **Keychain items outlive the app**, so
 values left behind come back after a reinstall. On the web it clears
 `localStorage` for the whole origin. With a context at hand,
-`plugins.storage.write().clear()` does the same.
+`storage.clear()` does the same.
 
 The type is `KeyValueStore`, not `Storage`, because `dioxus::prelude` already
 exports a `Storage` trait — an app glob-importing both would otherwise find the
 name ambiguous and fail to compile.
 
-Synchronous, unlike most plugins here, because both stores are: a Keychain
+Synchronous, unlike most plugins here, because every store is: a Keychain
 lookup and a `SharedPreferences` read are ordinary in-process work and there is
-nothing to poll for.
+nothing to wait for. `KeyValueStore::new()` works before `dioxus::launch`, and
+reads the same store as the context's handle.
 
 For a small retry checkpoint that must be written before acknowledging external
 work, use `set_durable(key, value)`. Android waits for the encrypted preferences
 commit and reports disk-write failure; iOS uses the Keychain write result. This
-can block the caller. The method returns an error on web/macOS, so it cannot
-silently persist a private checkpoint in browser storage. Ordinary `set` keeps
+can block the caller. The method returns an error on the web, so it cannot
+silently persist a private checkpoint in browser storage; Windows and macOS
+write their file as `set` does, which already replaces it whole before
+answering. Ordinary `set` keeps
 Android's asynchronous disk write. Use `remove_durable(key)` for the matching
 encrypted deletion checkpoint; Android waits for its commit and iOS uses the
-Keychain deletion result. It also refuses web/macOS calls. Ordinary `remove`
+Keychain deletion result. It also refuses web calls. Ordinary `remove`
 keeps its asynchronous Android behavior. No storage API protects against app removal,
 device loss or unavailable device keys.
 
@@ -496,24 +528,35 @@ The plugin covers what JavaScript cannot reach:
 ```rust,ignore
 use g3_native_plugins::{NativePlugins, PermissionState};
 
-let mut plugins = use_context::<NativePlugins>();
+let capture = use_context::<NativePlugins>().camera_microphone;
 
-let state = plugins.camera_microphone.write().check_permissions()?;
-match state.camera {
-    // Ask at a moment you chose, not mid-stream.
-    PermissionState::Prompt | PermissionState::PromptWithRationale => {
-        plugins.camera_microphone.write().request_camera()?;
+spawn(async move {
+    let state = match capture.check_permissions()?.camera {
+        // Ask at a moment you chose, not mid-stream.
+        PermissionState::Prompt | PermissionState::PromptWithRationale => {
+            capture.request_camera().await?.camera
+        }
+        state => state,
+    };
+    match state {
+        // Neither platform will prompt again. Settings is the only way back.
+        PermissionState::Denied => capture.open_settings()?,
+        PermissionState::Granted => { /* start the stream from JS */ }
+        // Dismissed without an answer.
+        _ => {}
     }
-    // Neither platform will prompt again. Settings is the only way back.
-    PermissionState::Denied => plugins.camera_microphone.write().open_settings()?,
-    PermissionState::Granted => { /* start the stream from JS */ }
-}
+    Ok::<_, String>(())
+});
 ```
 
-Requesting returns at once; poll `check_permissions()` for the answer. On
+`request_camera` and `request_microphone` are `async fn`s that end when the
+user answers: the native side tells Rust, and they return the state then. With
+nothing to ask (already granted, or refused for good) they return at once. One
+prompt shows at a time; a request made while another is open waits for it. On
 Android the request goes through the Activity's result registry, so while the
 dialog is open the state stays `Prompt`, and a refusal is remembered (across
-launches) only once the user has answered.
+launches) only once the user has answered. The web and desktop builds are
+inert: every state reads `Prompt`, and a request returns that at once.
 
 One interaction worth knowing: if the app also uses the `media` feature, that
 plugin claims a `.playback` audio session, which has **no input** — a microphone
@@ -525,44 +568,76 @@ WebKit configures the session itself when nothing else has claimed it.
 ## In-App Purchases
 
 ```rust,ignore
-let mut plugins = use_context::<NativePlugins>();
+#[cfg(any(target_os = "android", target_os = "ios"))]
+let store = use_context::<NativePlugins>().in_app_purchases;
 
 // At startup. Not at the point of sale — see below.
-plugins.in_app_purchases.write().prepare()?;
+#[cfg(any(target_os = "android", target_os = "ios"))]
+store.prepare()?;
 
-plugins.in_app_purchases.write()
-    .start_products_request(&["pro.monthly".to_string()])?;
-if let Ok(Some(products)) = plugins.in_app_purchases.write().poll_products() { /* show */ }
+// For the life of the app: ownership that no request asked for.
+#[cfg(any(target_os = "android", target_os = "ios"))]
+spawn(async move {
+    loop {
+        match store.next_entitlements().await {
+            Ok(entitlements) => { /* verify, grant, finish */ }
+            Err(error) => { /* a background refresh failed; the next batch still comes */ }
+        }
+    }
+});
 
-plugins.in_app_purchases.write().start_purchase("pro.monthly", None)?;
-if let Ok(Some(entitlements)) = plugins.in_app_purchases.write().poll_entitlements() {
+// At the point of sale.
+#[cfg(any(target_os = "android", target_os = "ios"))]
+spawn(async move {
+    let products = store.products(&["pro.monthly".to_string()]).await?;
+    let entitlements = store.purchase(&products[0].id, None).await?;
     for entitlement in entitlements {
         // Verify entitlement.purchase_token on your server, then grant.
         if entitlement.needs_finishing {
-            plugins.in_app_purchases.write().finish(&entitlement.transaction_id, false)?;
+            store.finish(&entitlement.transaction_id, false)?;
         }
     }
-}
+    Ok::<_, String>(())
+});
 ```
 
-`poll_entitlements()` is the only place ownership arrives from, whether it came
-from a purchase, a restore, or the background listener. Poll it for the life of
-the app, not only around a purchase: both stores deliver transactions that
-completed while the app was closed — an interrupted payment, a family-shared
-buy, a renewal, a purchase a parent approved hours later — and only a listener
-already running catches them. That is why `prepare()` belongs at startup.
+`products`, `purchase`, `purchase_for_account`, `restore`,
+`external_content_link_token` and `launch_external_content_link` are `async`:
+the store tells Rust when the answer is stored, and the future wakes then.
+`purchase` settles with everything the user owns once the sheet closes.
+Cancelling is not an error, and a purchase left pending on someone's approval
+settles with the picture as it stands. Android shows one checkout at a time and
+refuses a second purchase while one is up.
 
-Apps with accounts should use `start_purchase_for_account(product, offer, account_token)`
-and `poll_attributed_entitlements()`. Supply a stable opaque UUID issued by your
+`next_entitlements()` is where ownership with no request behind it arrives,
+and every batch a purchase, restore or finish produces arrives there too, so
+one loop can handle all of it. Run it for the life of the app: both stores
+deliver transactions that completed while the app was closed or in the
+background — an interrupted payment, a family-shared buy, a renewal, a purchase
+a parent approved hours later — and only a listener already running catches
+them. That is why `prepare()` belongs at startup. A batch is the whole picture,
+not a delta, and only the latest is kept. `finish()` answers at once; its
+outcome is the next batch, or an `Err` from the stream if the store refused.
+
+Apps with accounts should use `purchase_for_account(product, offer, account_token)`
+and `next_attributed_entitlements()`. Supply a stable opaque UUID issued by your
 backend for the reviewed app account; use neither an email nor a raw database ID.
 iOS sends it as StoreKit's `appAccountToken`, Android as Play's obfuscated account
-ID. Both attributed and ordinary polling consume the same slot; choose one.
+ID. The attributed and ordinary streams take from the same slot; choose one.
 Older purchases have `app_account_token: None`; never assign them automatically
 to whoever is currently signed in. Confirm attribution against Apple's/Google's
 server response and your original ownership records before granting or finishing.
 Transfers and legacy assistance are host policy. `Debug` output redacts purchase
 proofs, transaction IDs and account tokens; serialization preserves backend proofs.
 The testbed buy control uses a fixed synthetic UUID, not a production account.
+
+Google Play's external content links are Android only: call
+`external_content_link_token()` immediately before every link-out (the token is
+single use), then `launch_external_content_link(url)`. Both fail at once
+elsewhere.
+
+On the web and desktop the plugin is inert: requests fail at once with an error
+saying so, and `next_entitlements()` never yields.
 
 **Finish every purchase.** `finish()` is the store's record that the user got
 what they paid for. Android refunds anything left unacknowledged for three
@@ -659,33 +734,32 @@ use g3_native_plugins::DeepLinks;
 
 fn main() {
     // As early as possible: see the cold-start note below.
-    let mut deep_links = DeepLinks::new();
-    let _ = deep_links.prepare();
+    let _ = DeepLinks::new().prepare();
     dioxus::launch(App);
 }
 ```
 
-Then drain the queue wherever routing decisions are made:
+Then await links wherever routing decisions are made:
 
 ```rust,ignore
-let mut plugins = use_context::<NativePlugins>();
+let deep_links = use_context::<NativePlugins>().deep_links;
 
 use_future(move || async move {
-    loop {
-        while let Ok(Some(url)) = plugins.deep_links.write().take_link() {
-            // Route on the URL however the app wants to.
-        }
-        gloo_timers::future::TimeoutFuture::new(200).await;
+    while let Ok(url) = deep_links.next_link().await {
+        // Route on the URL however the app wants to.
     }
 });
 ```
 
-Links are queued and polled rather than pushed at a listener, which is the
-opposite of the back-button contract above and deliberately so: a back press is
-a live gesture that is meaningless once missed, while a deep link is a value
-that arrives before the app has rendered anything able to receive it. The queue
-lives on the native side and is shared across plugin instances, so preparing
-early and reading later from the provider both see the same links.
+Links are queued rather than pushed at a listener, which is the opposite of the
+back-button contract above and deliberately so: a back press is a live gesture
+that is meaningless once missed, while a deep link is a value that arrives
+before the app has rendered anything able to receive it. The queue lives on the
+native side and is shared by every handle, so preparing early and reading later
+from the provider both see the same links. The native side tells Rust when it
+queues one, and `next_link()` answers with the oldest waiting link: at once for
+a link queued before anything asked (a cold start), otherwise when the next one
+arrives. It prepares the receiver itself if `prepare()` has not run.
 
 **Shared text on Android.** An app that also declares an `ACTION_SEND`
 intent filter for `text/plain` gets what is shared to it through the same
@@ -714,8 +788,10 @@ manifest already declares `singleTask`; CLI 0.7.9 had no `launch_mode` key, so
 an app still on it needs `[android.raw]` manifest injection.
 
 On the web the browser hands the app its URL directly and the router already
-routes it; macOS delivers nothing here. Both are inert, so callers need no
-`cfg` of their own.
+routes it; macOS delivers nothing here. Both are inert: `prepare()` does
+nothing and `next_link()` answers `Err` at once, which ends the loop above, so
+callers need no `cfg` of their own. A hosted page gets the links its host was
+opened with.
 
 The iOS implementation hooks the delegates' classes at runtime, because both
 belong to tao, the windowing layer Dioxus runs on, which takes links only to
@@ -780,14 +856,17 @@ available directly:
 use dioxus::prelude::*;
 use g3_native_plugins::NativePlugins;
 
-let mut plugins = use_context::<NativePlugins>();
+let back = use_context::<NativePlugins>().back_button;
 let navigator = use_navigator();
 
 // Re-run wherever the route changes.
 use_effect(move || {
-    let _ = plugins.back_button.write().set_intercepting(navigator.can_go_back());
+    let _ = back.set_intercepting(navigator.can_go_back());
 });
 ```
+
+There is one Back per process: every `BackButton` handle drives the same
+native plugin, and `is_intercepting()` is the same on all of them.
 
 On the web the browser owns back, and macOS has no equivalent gesture, so both
 are inert — callers need no `cfg` of their own.
@@ -806,11 +885,11 @@ same reason the plugin avoids `history.back()`.
 ## Media
 
 ```rust,ignore
-let mut plugins = use_context::<NativePlugins>();
-plugins.media.write().prepare()?;
-plugins.media.write().set_playback_active(true, "Episode 4")?;
-plugins.media.write().enter_picture_in_picture(16, 9)?;
-plugins.media.write().set_orientation("landscape")?;
+let media = use_context::<NativePlugins>().media;
+media.prepare()?;
+media.set_playback_active(true, "Episode 4")?;
+media.enter_picture_in_picture(16, 9)?;
+media.set_orientation("landscape")?;
 ```
 
 The plugins find the player through the page: mark the `<video>` itself, or an
@@ -872,33 +951,49 @@ fn main() {
     dioxus::launch(App);
 }
 
-let mut plugins = use_context::<NativePlugins>();
+#[cfg(any(target_os = "android", target_os = "ios"))]
+let notifications = use_context::<NativePlugins>().notifications;
 
-if plugins.notifications.write().check_permissions()? != PermissionState::Granted {
-    plugins.notifications.write().request_permissions()?;
-}
-
-plugins.notifications.write().show(&Notification::new(1, "Round saved").body("18 holes, 72"))?;
-plugins.notifications.write().show(
-    &Notification::new(2, "Tee time in 30 minutes")
-        .extra("route", "/games/7")
-        .schedule(Schedule::At { at_ms: tee_time_ms - 1_800_000, allow_while_idle: true }),
-)?;
-
-// Wherever the app polls:
-while let Ok(Some(event)) = plugins.notifications.write().take_event() {
-    if let NotificationEvent::Action { action_id, notification, .. } = event {
-        // action_id is "tap" for the notification itself, else a button id.
+#[cfg(any(target_os = "android", target_os = "ios"))]
+spawn(async move {
+    if notifications.check_permissions().await? != PermissionState::Granted {
+        // Resolves once the user has answered.
+        notifications.request_permissions().await?;
     }
-}
+    notifications.show(&Notification::new(1, "Round saved").body("18 holes, 72")).await?;
+    notifications
+        .show(
+            &Notification::new(2, "Tee time in 30 minutes")
+                .extra("route", "/games/7")
+                .schedule(Schedule::At { at_ms: tee_time_ms - 1_800_000, allow_while_idle: true }),
+        )
+        .await?;
+    Ok::<_, String>(())
+});
+
+// Taps, button presses and foreground deliveries, as they happen:
+#[cfg(any(target_os = "android", target_os = "ios"))]
+spawn(async move {
+    while let Ok(event) = notifications.next_event().await {
+        if let NotificationEvent::Action { action_id, notification, .. } = event {
+            // action_id is "tap" for the notification itself, else a button id.
+        }
+    }
+});
 ```
 
 The counterpart of Tauri's notification plugin: permission, immediate and
 scheduled notifications (once, or every N minutes/hours/days/weeks), pending
 and delivered lists, buttons with optional text replies (`ActionType`), and
-Android channels. Taps and foreground deliveries are queued natively and
-polled, the same contract as deep links, so nothing is lost for want of a
-listener.
+Android channels. Taps and foreground deliveries are queued natively, so
+nothing is lost for want of a listener, and the native side wakes
+`next_event()` when one is stored: it answers at once while events wait.
+
+`check_permissions`, `show`, `pending` and `active` are `async fn`s because
+iOS answers them only through completion handlers; Android answers at once.
+Cancelling, removing, channels and action types answer at once on both and
+stay synchronous. The web and desktop builds are inert: commands do nothing,
+lists are empty, and `request_permissions` and `next_event` fail at once.
 
 Things each platform imposes:
 
@@ -924,22 +1019,25 @@ Things each platform imposes:
 A button that does not open the app is queued, and a background app is frozen
 within seconds, so the press waits until the user returns. For a notification
 whose buttons must act at once (a remote control, a timer), show it as the
-notification of a foreground service, which keeps the app running and polling:
+notification of a foreground service, which keeps the app running, so
+`next_event()` wakes for the press at once:
 
 ```rust,ignore
 // From something the user did in the app: Android 12+ refuses to start a
 // foreground service from the background.
-plugins.notifications.write().create_channel(&Channel {
+#[cfg(target_os = "android")]
+let notifications = use_context::<NativePlugins>().notifications;
+notifications.create_channel(&Channel {
     id: "session".into(),
     name: "Session".into(),
     importance: Importance::Low,
     ..Channel::default()
 })?;
 let ongoing = Notification::new(1, "Living room TV").body("Ad break, 1:42").channel("session").action_type("remote");
-plugins.notifications.write().start_foreground(&ongoing)?;
+notifications.start_foreground(&ongoing)?;
 // Later, from the background too: the same id updates it in place.
-plugins.notifications.write().start_foreground(&ongoing.clone().body("Show"))?;
-plugins.notifications.write().stop_foreground()?;
+notifications.start_foreground(&ongoing.clone().body("Show"))?;
+notifications.stop_foreground()?;
 ```
 
 The notification cannot be swiped away, and its buttons leave it up. Swiping
@@ -995,22 +1093,37 @@ let firebase = FirebaseOptions {
     sender_id: "1234567890".into(),
 };
 
-plugins.notifications.write().request_permissions()?;
-plugins.push_notifications.write().register(Some(&firebase))?;
+#[cfg(any(target_os = "android", target_os = "ios"))]
+let plugins = use_context::<NativePlugins>();
 
-while let Ok(Some(event)) = plugins.push_notifications.write().take_event() {
-    match event {
-        PushEvent::Token(token) => { /* send token.service + token.token to your server */ }
-        PushEvent::Message { data, title, body } => { /* arrived in the foreground, or data-only */ }
-        PushEvent::Opened { data, .. } => { /* the user tapped a push */ }
-        PushEvent::RegistrationFailed(error) => { /* usually a missing entitlement */ }
+#[cfg(any(target_os = "android", target_os = "ios"))]
+let (notifications, push) = (plugins.notifications, plugins.push_notifications);
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+spawn(async move {
+    notifications.request_permissions().await?;
+    // Resolves once APNs or FCM hands the token over, or with the refusal.
+    let token = push.register(Some(&firebase)).await?;
+    /* send token.service + token.token to your server */
+    while let Ok(event) = push.next_event().await {
+        match event {
+            PushEvent::Token(token) => { /* it changed: send it again */ }
+            PushEvent::Message { data, title, body } => { /* arrived in the foreground, or data-only */ }
+            PushEvent::Opened { data, .. } => { /* the user tapped a push */ }
+            PushEvent::RegistrationFailed(error) => { /* also returned by register() */ }
+        }
     }
-}
+    Ok::<_, String>(())
+});
 ```
 
 Remote push through Firebase Cloud Messaging on Android and APNs on iOS. The
 token is tagged with the service it belongs to, so the server knows which API
-to send through.
+to send through. `token()` answers at once with the last one stored. Token
+changes and pushes are queued natively, persisted on Android since FCM can
+start the process before any Rust runs, and the native side wakes
+`next_event()` when one is stored. The web and desktop builds are inert:
+there is no token, and `register` and `next_event` fail at once.
 
 - **Android** needs a Firebase project with the app registered. Firebase is
   normally configured by the `google-services` Gradle plugin, which a
@@ -1025,7 +1138,9 @@ to send through.
 - **iOS** needs the Push Notifications capability: an `aps-environment`
   entitlement from a provisioning profile that has push enabled, plus the
   `remote-notification` background mode for data-only pushes. Without the
-  entitlement, APNs refuses and the refusal arrives as `RegistrationFailed`.
+  entitlement, APNs refuses, and `register()` returns the refusal. If the app
+  delegate already implements the registration callbacks, `register()` fails
+  at once: APNs answers that delegate, never the plugin.
   The token callbacks are added to the app delegate at run time, the same
   technique as deep links, and only where the delegate has none of its own.
 - **Neither platform displays a push that arrives while the app is in the
@@ -1079,19 +1194,37 @@ fn main() {
     dioxus::launch(App);
 }
 
-// From a handler or effect, then poll `state()` (a timer, or each render):
-let mut updater = Updater::new();
-updater.start_check()?;
-match updater.state() {
-    UpdaterState::Available(update) => { /* offer it, then */ updater.start_download()? }
+// In a component: follow the state as it changes.
+let updater = Updater::new();
+let mut state = use_signal(|| updater.state());
+use_future(move || async move {
+    loop {
+        let seen = state.peek().clone();
+        state.set(updater.state_changed(&seen).await);
+    }
+});
+
+// From a handler: start a step. Each returns at once and reports through
+// the state.
+let _ = updater.start_check();
+
+// And render from `state()`:
+match state() {
+    UpdaterState::Available(update) => { /* offer it, then */ let _ = updater.start_download(); }
     UpdaterState::Downloading { progress, .. } => { /* progress.bytes_done / bytes_total */ }
-    UpdaterState::Ready(update) => { /* offer to install, then */ updater.install()? }
+    UpdaterState::Ready(update) => { /* offer to install, then */ let _ = updater.install(); }
     UpdaterState::NeedsPermission(_) => { /* Android settings are open; install() again on return */ }
     UpdaterState::Installing(_) => { /* the system has it */ }
     UpdaterState::Failed(error) => { /* nothing was installed */ }
     _ => {}
 }
 ```
+
+`state_changed(&seen)` returns the state once it differs from the one you
+last saw, so loop on it and no change is missed; nothing polls. Every step reports there: the check's answer,
+download progress a few times a second, the result, and on Android the system
+installer's answer. In a hosted page the state is the host's, delivered by its
+event stream; in a browser it never changes.
 
 Every `Updater` handle shares one process-wide state, so `Updater::new()` and
 `NativePlugins::updater` are the same updater; `Updater::new()` is for code

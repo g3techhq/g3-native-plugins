@@ -24,6 +24,9 @@ import org.json.JSONObject
  * Intent on a warm one — read here the same way the deep-links plugin reads
  * its links.
  *
+ * Events land in [PushStore]'s persisted queue, and Rust is told each time
+ * one is stored ([notify], see the crate's `docs/callbacks.md`).
+ *
  * Commands answer null, or a JSON object carrying `error`.
  */
 class PushNotificationsPlugin(private val activity: Activity) {
@@ -34,6 +37,22 @@ class PushNotificationsPlugin(private val activity: Activity) {
         // never hear another Intent.
         private var listenerOwner = WeakReference<Activity>(null)
         private const val MESSAGE_ID = "google.message_id"
+        private const val PLUGIN = "push_notifications"
+
+        /** Bound to Rust by the crate's Android bridge when it loads this class. */
+        @JvmStatic external fun notifyRust(plugin: String, kind: String)
+
+        /**
+         * Wake whatever in Rust waits on `kind`. [PushMessagingService] calls
+         * it too, and FCM can start that in a process whose Rust library is
+         * not loaded: then it does nothing, and the stored event waits.
+         */
+        internal fun notify(kind: String) {
+            try {
+                notifyRust(PLUGIN, kind)
+            } catch (_: UnsatisfiedLinkError) {
+            }
+        }
     }
 
     private val context: Context = activity.applicationContext
@@ -111,30 +130,37 @@ class PushNotificationsPlugin(private val activity: Activity) {
     }
 
     /**
-     * Start FCM and ask for this install's token. The token arrives later, as
-     * a `token` event and through [tokenFromRust]; a failure arrives as a
-     * `registrationFailed` event.
+     * Start FCM and ask for this install's token. The answer, the token or
+     * FCM's failure, is stored for [takeRegistrationFromRust] and Rust told
+     * (`token`). A new or changed token is also queued as a `token` event, and
+     * a failure as a `registrationFailed` one. A failure to start answers
+     * here instead, and nothing is stored.
      */
     fun registerFromRust(configJson: String): String? = try {
+        PushStore.startRegistration()
         ensureFirebase(configJson)
         val messaging = FirebaseMessaging.getInstance()
         messaging.isAutoInitEnabled = true
         messaging.token.addOnCompleteListener { task ->
-            if (task.isSuccessful && task.result != null) {
-                PushStore.saveToken(context, task.result)
+            val token = if (task.isSuccessful) task.result else null
+            if (token != null) {
+                PushStore.saveToken(context, token)
+                PushStore.finishRegistration(JSONObject().put("token", token))
             } else {
+                val error = task.exception?.message ?: "FCM returned no token"
                 PushStore.push(
                     context,
-                    JSONObject()
-                        .put("type", "registrationFailed")
-                        .put("error", task.exception?.message ?: "FCM returned no token"),
+                    JSONObject().put("type", "registrationFailed").put("error", error),
                 )
+                PushStore.finishRegistration(JSONObject().put("error", error))
             }
         }
         null
     } catch (failure: Exception) {
         errorJson("Could not register for push: ${failure.message ?: failure.javaClass.simpleName}")
     }
+
+    fun takeRegistrationFromRust(): String? = PushStore.takeRegistration()
 
     /** Invalidate the token, so the server can no longer reach this install. */
     fun unregisterFromRust(): String? = try {

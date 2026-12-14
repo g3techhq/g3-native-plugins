@@ -41,7 +41,7 @@ internal fun isForeground(): Boolean {
 }
 
 /**
- * Taps, button presses, and foreground deliveries, waiting for Rust to ask.
+ * Taps, button presses, and foreground deliveries, waiting for Rust to read.
  *
  * Kept in preferences rather than memory because a button that does not open
  * the app is handled by [ActionReceiver], which may run in a process started
@@ -52,8 +52,14 @@ internal object EventQueue {
     private const val KEY = "events"
     private const val LIMIT = 50
 
-    @Synchronized
+    /** Store the event, then tell Rust (if it is loaded here) to read it. */
     fun push(context: Context, event: JSONObject) {
+        store(context, event)
+        NotificationsPlugin.notify("event")
+    }
+
+    @Synchronized
+    private fun store(context: Context, event: JSONObject) {
         val preferences = context.getSharedPreferences(Keys.PREFERENCES, Context.MODE_PRIVATE)
         val queue = JSONArray(preferences.getString(KEY, "[]"))
         queue.put(event)

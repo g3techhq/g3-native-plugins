@@ -40,8 +40,9 @@ import UIKit
  *
  * Links are queued rather than pushed. A link can arrive before the app has
  * rendered anything that could receive it, and unlike a back gesture it is a
- * value that must not be dropped, so the Rust side drains the queue when it is
- * ready.
+ * value that must not be dropped, so the link waits here and Rust is told it
+ * is queued (`RustNotify`, see the crate's `docs/callbacks.md`); Rust takes it
+ * when it is ready.
  *
  * The queue is static: a link belongs to the app, not to whichever instance of
  * this plugin happened to exist when it arrived.
@@ -83,6 +84,12 @@ public class DeepLinksPlugin: NSObject {
         }
     }
 
+    /// Rust hands over the function `RustNotify` calls when a link is queued.
+    @objc
+    public func setNotifyFromRust(_ address: UInt64) {
+        RustNotify.set(address)
+    }
+
     /// The oldest link not yet handed to Rust, or nil when the queue is empty.
     @objc
     public func takeLinkFromRust() -> String? {
@@ -93,15 +100,19 @@ public class DeepLinksPlugin: NSObject {
 
     fileprivate static func enqueue(_ url: String) {
         lock.lock()
-        defer { lock.unlock() }
         if let last = lastEnqueued, last.url == url,
            Date().timeIntervalSince(last.at) < duplicateWindow {
+            lock.unlock()
             NSLog("[DeepLinksPlugin] dropping duplicate arrival of the same link")
             return
         }
         lastEnqueued = (url, Date())
         pending.append(url)
-        NSLog("[DeepLinksPlugin] queued a link, \(pending.count) waiting")
+        let waiting = pending.count
+        lock.unlock()
+        NSLog("[DeepLinksPlugin] queued a link, \(waiting) waiting")
+        // After the unlock: Rust may take the link straight away.
+        RustNotify.send("deep_links", "link")
     }
 
     /// Queues a universal link. Other activity types (Handoff, Spotlight) are

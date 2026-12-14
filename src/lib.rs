@@ -52,6 +52,9 @@ mod swift_product {
 )]
 mod android_bridge;
 
+mod native;
+mod notify;
+
 #[cfg(feature = "app-info")]
 mod app_info;
 
@@ -219,36 +222,6 @@ cfg_if::cfg_if! {
 }
 use dioxus::prelude::*;
 
-#[cfg(all(
-    any(
-        feature = "appearance",
-        feature = "auth",
-        feature = "back-button",
-        feature = "camera-microphone",
-        feature = "clipboard",
-        feature = "deep-links",
-        feature = "external-url",
-        feature = "geolocation",
-        feature = "in-app-purchases",
-        feature = "media",
-        feature = "notifications",
-        feature = "safe-area",
-        feature = "storage",
-        feature = "updater"
-    ),
-    any(
-        target_arch = "wasm32",
-        target_os = "android",
-        target_os = "ios",
-        desktop
-    )
-))]
-#[allow(
-    unused_imports,
-    reason = "The shared facade exposes imports used only by selected platform features."
-)]
-use dioxus_signals::Signal;
-
 #[cfg(any(
     target_arch = "wasm32",
     target_os = "android",
@@ -256,7 +229,9 @@ use dioxus_signals::Signal;
     desktop
 ))]
 #[derive(Clone, Copy)]
-/// Reactive handles for every enabled native plugin.
+/// Handles for every enabled native plugin. Each is `Copy` and reads the one
+/// process-wide native object behind it, so copy a handle out and call it:
+/// `let geolocation = use_context::<NativePlugins>().geolocation;`.
 ///
 /// Construct this directly with [`NativePlugins::new`] or install it in the
 /// Dioxus context with [`NativePluginsProvider`].
@@ -264,7 +239,7 @@ pub struct NativePlugins {
     /// The system's dark-mode setting where the web view misreports it. On
     /// every target: it answers `None` wherever the page can tell already.
     #[cfg(feature = "appearance")]
-    pub appearance: Signal<SystemAppearance>,
+    pub appearance: SystemAppearance,
     #[cfg(all(
         feature = "auth",
         any(
@@ -276,22 +251,22 @@ pub struct NativePlugins {
     ))]
     /// Native Sign in with Apple and Google sign-in, on Android and iOS, and from
     /// a hosted page through its host. Inert on desktop and in a browser.
-    pub auth: Signal<Auth>,
+    pub auth: Auth,
     /// Available on every target: the non-Android builds are inert, so callers
     /// need no cfg of their own.
     #[cfg(feature = "back-button")]
-    pub back_button: Signal<BackButton>,
+    pub back_button: BackButton,
     /// Available on every target: the web and desktop builds are inert, so
     /// callers need no cfg of their own.
     #[cfg(feature = "camera-microphone")]
-    pub camera_microphone: Signal<CameraMicrophone>,
+    pub camera_microphone: CameraMicrophone,
     #[cfg(feature = "clipboard")]
     /// Clipboard copying and the platform share sheet.
-    pub clipboard: Signal<Clipboard>,
+    pub clipboard: Clipboard,
     /// Available on every target: the web and desktop builds are inert, so
     /// callers need no cfg of their own.
     #[cfg(feature = "deep-links")]
-    pub deep_links: Signal<DeepLinks>,
+    pub deep_links: DeepLinks,
     #[cfg(all(
         feature = "external-url",
         any(
@@ -302,40 +277,40 @@ pub struct NativePlugins {
         )
     ))]
     /// Opens a URL outside the app on supported targets.
-    pub external_url: Signal<ExternalUrl>,
+    pub external_url: ExternalUrl,
     /// Available on every target: the web and desktop builds are inert, so
     /// callers need no cfg of their own.
     #[cfg(feature = "geolocation")]
-    pub geolocation: Signal<Geolocation>,
+    pub geolocation: Geolocation,
     /// Available on every target: the web and desktop builds are inert, so
     /// callers need no cfg of their own.
     #[cfg(feature = "in-app-purchases")]
-    pub in_app_purchases: Signal<InAppPurchases>,
+    pub in_app_purchases: InAppPurchases,
     #[cfg(feature = "media")]
     /// Background media playback, orientation, and picture-in-picture support.
-    pub media: Signal<Media>,
+    pub media: Media,
     /// Local notifications. Available on every target: the web and desktop
     /// builds are inert, so callers need no cfg of their own.
     #[cfg(feature = "notifications")]
-    pub notifications: Signal<Notifications>,
+    pub notifications: Notifications,
     /// Remote push through APNs and FCM. Available on every target: the web
     /// and desktop builds are inert, so callers need no cfg of their own.
     #[cfg(feature = "push-notifications")]
-    pub push_notifications: Signal<PushNotifications>,
+    pub push_notifications: PushNotifications,
     /// Available on every target, but unlike the others the desktop build reports
     /// an error rather than doing nothing: a store that silently discards is
     /// worse than one that says it cannot help.
     #[cfg(feature = "storage")]
-    pub storage: Signal<KeyValueStore>,
+    pub storage: KeyValueStore,
     /// Updating the installed app. Available on every target: the web build
     /// is inert, so callers need no cfg of their own. The same process-wide
     /// updater as `Updater::new()`.
     #[cfg(feature = "updater")]
-    pub updater: Signal<Updater>,
+    pub updater: Updater,
     /// System-bar insets for an edge-to-edge page, and hiding the bars. On
     /// every target: inert where `env(safe-area-inset-*)` already works.
     #[cfg(feature = "safe-area")]
-    pub safe_area: Signal<SafeArea>,
+    pub safe_area: SafeArea,
 }
 
 #[cfg(any(
@@ -349,7 +324,7 @@ impl NativePlugins {
     pub fn new() -> Self {
         Self {
             #[cfg(feature = "appearance")]
-            appearance: Signal::new(SystemAppearance::new()),
+            appearance: SystemAppearance::new(),
             #[cfg(all(
                 feature = "auth",
                 any(
@@ -359,15 +334,15 @@ impl NativePlugins {
                     target_arch = "wasm32"
                 )
             ))]
-            auth: Signal::new(Auth::new()),
+            auth: Auth::new(),
             #[cfg(feature = "back-button")]
-            back_button: Signal::new(BackButton::new()),
+            back_button: BackButton::new(),
             #[cfg(feature = "camera-microphone")]
-            camera_microphone: Signal::new(CameraMicrophone::new()),
+            camera_microphone: CameraMicrophone::new(),
             #[cfg(feature = "clipboard")]
-            clipboard: Signal::new(Clipboard::new()),
+            clipboard: Clipboard::new(),
             #[cfg(feature = "deep-links")]
-            deep_links: Signal::new(DeepLinks::new()),
+            deep_links: DeepLinks::new(),
             #[cfg(all(
                 feature = "external-url",
                 any(
@@ -377,23 +352,23 @@ impl NativePlugins {
                     desktop
                 )
             ))]
-            external_url: Signal::new(ExternalUrl::new()),
+            external_url: ExternalUrl::new(),
             #[cfg(feature = "geolocation")]
-            geolocation: Signal::new(Geolocation::new()),
+            geolocation: Geolocation::new(),
             #[cfg(feature = "in-app-purchases")]
-            in_app_purchases: Signal::new(InAppPurchases::new()),
+            in_app_purchases: InAppPurchases::new(),
             #[cfg(feature = "media")]
-            media: Signal::new(Media::new()),
+            media: Media::new(),
             #[cfg(feature = "notifications")]
-            notifications: Signal::new(Notifications::new()),
+            notifications: Notifications::new(),
             #[cfg(feature = "push-notifications")]
-            push_notifications: Signal::new(PushNotifications::new()),
+            push_notifications: PushNotifications::new(),
             #[cfg(feature = "storage")]
-            storage: Signal::new(KeyValueStore::new()),
+            storage: KeyValueStore::new(),
             #[cfg(feature = "updater")]
-            updater: Signal::new(Updater::new()),
+            updater: Updater::new(),
             #[cfg(feature = "safe-area")]
-            safe_area: Signal::new(SafeArea::new()),
+            safe_area: SafeArea::new(),
         }
     }
 }
@@ -422,9 +397,7 @@ pub fn NativePluginsProvider(children: Element) -> Element {
     // After the first render, so the page exists to receive the insets.
     #[cfg(all(feature = "safe-area", target_os = "android"))]
     use_effect(move || {
-        use dioxus_signals::WritableExt;
-        let mut safe_area = _plugins.safe_area;
-        let _ = safe_area.write().start();
+        let _ = _plugins.safe_area.start();
     });
 
     rsx! {
@@ -454,6 +427,12 @@ mod tests {
         assert!(kotlin.contains("Resources.getSystem().configuration.uiMode"));
         assert!(kotlin.contains("fun isDarkFromRust(): String"));
         assert!(gradle.contains("namespace = \"dev.dioxus.g3_native_plugins.appearance\""));
+        // A switch between light and dark notifies Rust, once per process.
+        assert!(
+            kotlin.contains("@JvmStatic external fun notifyRust(plugin: String, kind: String)")
+        );
+        assert!(kotlin.contains("activity.application.registerComponentCallbacks"));
+        assert!(kotlin.contains("notify(\"dark\")"));
     }
 
     /// Every call a hosted page forwards has a handler on the host, under the
@@ -514,8 +493,11 @@ mod tests {
     #[test]
     fn back_button_interception_is_opt_in() {
         let source = production_source(include_str!("back_button.rs"));
-        assert!(source.contains("intercepting: false"));
-        assert!(source.contains("pub fn set_intercepting"));
+        assert!(source.contains("static INTERCEPTING: AtomicBool = AtomicBool::new(false);"));
+        assert!(source.contains("pub fn set_intercepting(&self, intercepting: bool)"));
+        // One Back per process, behind a Copy handle.
+        assert!(source.contains("#[derive(Debug, Clone, Copy, Default)]\npub struct BackButton;"));
+        assert!(source.contains("crate::native::Shared<BackButtonHandle>"));
         let kotlin = include_str!(
             "android/back_button/src/main/kotlin/dev/dioxus/g3_native_plugins/back_button/BackButtonPlugin.kt",
         );
@@ -558,10 +540,9 @@ mod tests {
         assert!(
             source.contains("pub fn takeLinkFromRust(this: &DeepLinksPlugin) -> Option<String>;"),
         );
-        assert!(source.contains("pub fn take_link(&mut self) -> Result<Option<String>, String>"),);
         // Public so an app can prepare ahead of the provider, which is what
         // makes an iOS cold-start link catchable at all.
-        assert!(source.contains("pub fn new() -> Self"));
+        assert!(source.contains("pub const fn new() -> Self"));
         // Android: cold start from the launch Intent, read once; warm links
         // through the listener, since onNewIntent cannot be overridden here.
         assert!(kotlin.contains("Intent.ACTION_VIEW"));
@@ -652,9 +633,9 @@ mod tests {
         );
         let swift = include_str!("ios/Sources/StoragePlugin.swift");
         let gradle = include_str!("android/storage/build.gradle.kts");
-        assert!(source.contains("pub fn get(&mut self, key: &str)"));
-        assert!(source.contains("pub fn set(&mut self, key: &str, value: &str)"));
-        assert!(source.contains("pub fn set_durable(&mut self, key: &str, value: &str)"));
+        assert!(source.contains("pub fn get(&self, key: &str)"));
+        assert!(source.contains("pub fn set(&self, key: &str, value: &str)"));
+        assert!(source.contains("pub fn set_durable(&self, key: &str, value: &str)"));
         assert!(source.contains("call_string_str_str(\"setDurableFromRust\", key, value)"));
         assert!(source.contains("Committed encrypted storage requires iOS or Android"));
         assert!(kotlin.contains("fun setDurableFromRust(key: String, value: String)"));
@@ -668,7 +649,7 @@ mod tests {
         assert!(durable.contains("seal(value)).commit()"));
         assert!(!durable.contains(".apply()"));
         assert!(durable.contains("else errorJson("));
-        assert!(source.contains("pub fn remove_durable(&mut self, key: &str)"));
+        assert!(source.contains("pub fn remove_durable(&self, key: &str)"));
         assert!(source.contains("call_string_str(\"removeDurableFromRust\", key)"));
         let removal = kotlin
             .split("fun removeDurableFromRust")
@@ -681,9 +662,9 @@ mod tests {
         assert!(!removal.contains(".apply()"));
         assert!(removal.contains("else errorJson("));
         assert!(removal.contains("catch (_: Exception)"));
-        assert!(source.contains("pub fn keys(&mut self)"));
+        assert!(source.contains("pub fn keys(&self)"));
         // Public so an app can read configuration before `dioxus::launch`.
-        assert!(source.contains("pub fn new() -> Self"));
+        assert!(source.contains("pub const fn new() -> Self"));
         // A store that silently discards is worse than one that says it cannot
         // help, so this plugin alone does not compile to an inert no-op.
         assert!(source.contains("Secure storage is not implemented on Linux"));
@@ -720,9 +701,31 @@ mod tests {
             "android/camera_microphone/src/main/kotlin/dev/dioxus/g3_native_plugins/camera_microphone/CameraMicrophonePlugin.kt",
         );
         let swift = include_str!("ios/Sources/CameraMicrophonePlugin.swift");
-        assert!(source.contains("pub fn check_permissions"));
-        assert!(source.contains("pub fn open_settings"));
+        assert!(source.contains("pub fn check_permissions(&self)"));
+        assert!(source.contains("pub fn open_settings(&self)"));
         assert!(source.contains("pub struct CapturePermissions"));
+        // A request waits for the user's answer, which the native side
+        // notifies rather than Rust polling for it.
+        assert!(
+            source.contains(
+                "pub async fn request_camera(&self) -> Result<CapturePermissions, String>"
+            )
+        );
+        assert!(source.contains(
+            "pub async fn request_microphone(&self) -> Result<CapturePermissions, String>"
+        ));
+        assert!(
+            source.contains("#[derive(Debug, Clone, Copy, Default)]\npub struct CameraMicrophone;")
+        );
+        assert!(source.contains("crate::notify::listen(\"camera_microphone\", \"permissions\")"));
+        assert!(
+            kotlin.contains("@JvmStatic external fun notifyRust(plugin: String, kind: String)")
+        );
+        assert!(kotlin.contains("private const val PLUGIN = \"camera_microphone\""));
+        assert!(kotlin.contains("notify(\"permissions\")"));
+        assert!(swift.contains("RustNotify.send(\"camera_microphone\", \"permissions\")"));
+        assert!(swift.contains("public func setNotifyFromRust(_ address: UInt64)"));
+        assert!(source.contains("setNotifyFromRust(&created, crate::notify::swift_address())"));
         // wry already answers the WebView's own permission callbacks. Taking
         // either delegate over would break its file chooser and JS dialogs, so
         // neither native side may install one. The prose above each plugin says
@@ -757,18 +760,29 @@ mod tests {
     }
 
     #[test]
-    fn geolocation_starts_and_polls_rather_than_blocking() {
+    fn geolocation_awaits_its_fix_rather_than_blocking_or_polling() {
         let source = production_source(include_str!("geolocation.rs"));
         let kotlin = include_str!(
             "android/geolocation/src/main/kotlin/dev/dioxus/g3_native_plugins/geolocation/GeolocationPlugin.kt",
         );
         let swift = include_str!("ios/Sources/GeolocationPlugin.swift");
         let gradle = include_str!("android/geolocation/build.gradle.kts");
-        assert!(source.contains("pub fn start_position_request"));
-        assert!(
-            source.contains("pub fn poll_position(&mut self) -> Result<Option<Position>, String>"),
-        );
+        assert!(source.contains(
+            "pub async fn current_position(&self, options: PositionOptions) -> Result<Position, String>"
+        ));
+        assert!(source.contains("pub async fn request_permissions(&self)"));
+        assert!(!source.contains("pub fn poll_position"));
         assert!(source.contains("pub fn check_permissions"));
+        // The native side wakes the future: a fix, and a permission answer.
+        assert!(
+            kotlin.contains("@JvmStatic external fun notifyRust(plugin: String, kind: String)")
+        );
+        assert!(kotlin.contains("notify(\"position\")"));
+        assert!(kotlin.contains("notify(\"permissions\")"));
+        assert!(swift.contains("RustNotify.send(\"geolocation\", \"position\")"));
+        assert!(swift.contains("RustNotify.send(\"geolocation\", \"permissions\")"));
+        assert!(swift.contains("public func setNotifyFromRust(_ address: UInt64)"));
+        assert!(source.contains("setNotifyFromRust(&created, crate::notify::swift_address())"));
         assert!(source.contains("pub struct Position"));
         assert!(source.contains("pub struct Coordinates"));
         // The reference example blocks the caller on both platforms; this one
@@ -791,7 +805,99 @@ mod tests {
     }
 
     #[test]
-    fn in_app_purchases_start_and_poll_on_both_stores() {
+    fn auth_awaits_each_sign_in_and_has_every_flow_on_every_target() {
+        let source = production_source(include_str!("auth.rs"));
+        let kotlin = include_str!(
+            "android/auth/src/main/kotlin/dev/dioxus/g3_native_plugins/auth/AuthPlugin.kt",
+        );
+        let swift = include_str!("ios/Sources/AuthPlugin.swift");
+        // One handle, and each flow exactly once: the same call sites build on
+        // every target, and a flow a platform lacks answers Err there.
+        assert!(source.contains("pub struct Auth;"));
+        assert_eq!(source.matches("pub struct Auth").count(), 1);
+        for signature in [
+            "pub async fn sign_in_with_google(&self, client_id: &str) -> Result<Option<String>, String>",
+            "pub async fn sign_in_with_google_nonce(",
+            "pub async fn sign_in_with_apple(",
+            "pub async fn sign_in_with_apple_in_browser(",
+        ] {
+            assert_eq!(source.matches(signature).count(), 1, "{signature}");
+        }
+        assert!(!source.contains("pub fn poll_auth_result"));
+        assert!(!source.contains("pub fn is_auth_awaiting"));
+        assert!(!source.contains("pub fn start_"));
+        // The native side wakes the future whenever an attempt settles.
+        assert!(source.contains("crate::notify::request(\"auth\", \"result\""));
+        assert!(
+            kotlin.contains("@JvmStatic external fun notifyRust(plugin: String, kind: String)")
+        );
+        assert!(kotlin.contains("private const val PLUGIN = \"auth\""));
+        assert!(kotlin.contains("if (current) notify(\"result\")"));
+        assert!(swift.contains("RustNotify.send(\"auth\", \"result\")"));
+        assert!(swift.contains("public func setNotifyFromRust(_ address: UInt64)"));
+        assert!(source.contains("pub fn setNotifyFromRust(this: &AuthPlugin, address: u64);"));
+        assert!(source.contains("setNotifyFromRust(&created, crate::notify::swift_address())"));
+        // What Rust reads once woken, by the names the native sides give them.
+        for read in ["getAuthState", "getPendingError", "getPendingResult"] {
+            assert!(source.contains(&format!("\"{read}\"")), "{read}");
+            assert!(kotlin.contains(&format!("fun {read}()")), "{read}");
+            assert!(swift.contains(&format!("public func {read}()")), "{read}");
+        }
+        // A hosted page waits on its host's answer, which the host sends for
+        // every attempt, a cancel included (`null`).
+        assert!(source.contains("crate::notify::request(\n        \"auth\",\n        \"result\","));
+        let host = include_str!("hosted/host.rs");
+        assert!(host.contains("Ok(None) => Value::Null,"));
+        assert!(include_str!("hosted/page.rs").contains("Value::Null => Some(Ok(None)),"));
+        assert!(!kotlin.contains("CountDownLatch"));
+        assert!(!swift.contains("DispatchSemaphore"));
+    }
+
+    #[test]
+    fn deep_links_await_the_next_link_rather_than_polling() {
+        let source = production_source(include_str!("deep_links.rs"));
+        let kotlin = include_str!(
+            "android/deep_links/src/main/kotlin/dev/dioxus/g3_native_plugins/deep_links/DeepLinksPlugin.kt",
+        );
+        let swift = include_str!("ios/Sources/DeepLinksPlugin.swift");
+        assert!(source.contains("pub struct DeepLinks;"));
+        assert!(source.contains("pub async fn next_link(&self) -> Result<String, String>"));
+        assert!(source.contains("pub fn prepare(&self) -> Result<(), String>"));
+        assert!(!source.contains("pub fn take_link"));
+        assert!(source.contains("crate::notify::next(\"deep_links\", \"link\""));
+        // Each queued link wakes the waiter, after it is stored.
+        assert!(
+            kotlin.contains("@JvmStatic external fun notifyRust(plugin: String, kind: String)")
+        );
+        assert!(kotlin.contains("private const val PLUGIN = \"deep_links\""));
+        assert!(kotlin.contains(
+            "synchronized(pending) { pending.addLast(link) }\n            notify(\"link\")"
+        ));
+        assert!(swift.contains("RustNotify.send(\"deep_links\", \"link\")"));
+        assert!(swift.contains("public func setNotifyFromRust(_ address: UInt64)"));
+        assert!(source.contains("pub fn setNotifyFromRust(this: &DeepLinksPlugin, address: u64);"));
+        assert!(source.contains("setNotifyFromRust(&created, crate::notify::swift_address())"));
+        // Swift notifies outside its lock, as the contract allows, so Rust
+        // can take the link at once.
+        let enqueue = swift
+            .split("fileprivate static func enqueue(_ url: String) {")
+            .nth(1)
+            .expect("Swift enqueues links")
+            .split("\n    }\n")
+            .next()
+            .expect("enqueue ends");
+        assert!(!enqueue.contains("defer"));
+        let unlocked = enqueue
+            .find("lock.unlock()\n        NSLog")
+            .expect("unlocks after queueing");
+        let notified = enqueue
+            .find("RustNotify.send(\"deep_links\", \"link\")")
+            .expect("notifies after queueing");
+        assert!(unlocked < notified);
+    }
+
+    #[test]
+    fn in_app_purchases_await_the_store_rather_than_polling() {
         let source = production_source(include_str!("in_app_purchases.rs"));
         let kotlin = include_str!(
             "android/in_app_purchases/src/main/kotlin/dev/dioxus/g3_native_plugins/in_app_purchases/InAppPurchasesPlugin.kt",
@@ -804,18 +910,87 @@ mod tests {
         let gradle = include_str!("android/in_app_purchases/build.gradle.kts");
         assert!(!kotlin.contains("queryPurchasesAsync(params) { _,"));
         assert!(!kotlin.contains("queryProductDetailsAsync(params) { _,"));
-        assert!(kotlin.contains("publish(Catalogue.error(errorMessage), isProducts = true)"));
-        assert!(kotlin.contains("else publishEntitlementsError(errorMessage)"));
         assert!(kotlin.contains("known.putAll(details)"));
-        assert!(source.contains("pub fn start_purchase"));
-        assert!(source.contains("pub fn poll_entitlements"));
-        assert!(source.contains("pub fn start_external_content_link_token"));
-        assert!(source.contains("pub fn launch_external_content_link"));
+        // Requests are futures; ownership with no request behind it is a stream.
+        assert!(source.contains(
+            "pub async fn products(&self, ids: &[String]) -> Result<Vec<Product>, String>"
+        ));
+        assert!(source.contains("pub async fn purchase(\n        &self,"));
+        assert!(source.contains(") -> Result<Vec<Entitlement>, String> {"));
+        assert!(source.contains("pub async fn restore(&self) -> Result<Vec<Entitlement>, String>"));
+        assert!(
+            source.contains(
+                "pub async fn next_entitlements(&self) -> Result<Vec<Entitlement>, String>"
+            )
+        );
+        assert!(source.contains(
+            "pub async fn external_content_link_token(&self) -> Result<ExternalContentLinkToken, String>"
+        ));
+        assert!(source.contains(
+            "pub async fn launch_external_content_link(&self, url: &str) -> Result<(), String>"
+        ));
+        assert!(source.contains("pub fn purchase_state(&self) -> PurchaseState"));
+        for gone in ["pub fn poll_", "pub fn take_", "pub fn start_"] {
+            assert!(!source.contains(gone), "{gone}");
+        }
+        // Each request's answer is filed under its own id, so concurrent
+        // requests cannot read each other's, and each completion notifies its
+        // kind, failures included.
+        assert!(source.contains("crate::notify::request("));
+        assert!(source.contains("crate::notify::next(\"in_app_purchases\", \"entitlements\""));
+        assert!(source.contains("call_string_str(\"takeResultFromRust\", request)"));
+        assert!(source.contains(
+            "pub fn takeResultFromRust(this: &InAppPurchasesPlugin, request: String) -> Option<String>;"
+        ));
+        assert!(source.contains("setNotifyFromRust(&created, crate::notify::swift_address())"));
+        assert!(
+            kotlin.contains("@JvmStatic external fun notifyRust(plugin: String, kind: String)")
+        );
+        assert!(kotlin.contains("private const val PLUGIN = \"in_app_purchases\""));
+        assert!(kotlin.contains("fun takeResultFromRust(request: String): String?"));
+        assert!(kotlin.contains("notify(kind)"));
+        assert!(kotlin.contains("notify(\"entitlements\")"));
+        for kind in [
+            "products",
+            "purchase",
+            "restore",
+            "link_token",
+            "link_launch",
+        ] {
+            assert!(
+                kotlin.contains(&format!("answer(request, \"{kind}\"")),
+                "{kind}"
+            );
+            assert!(
+                source.contains(&format!("ask(\"{kind}\""))
+                    || source.contains(&format!("\"{kind}\",\n")),
+                "{kind}"
+            );
+        }
+        assert!(swift.contains("public func setNotifyFromRust(_ address: UInt64)"));
+        assert!(swift.contains("public func takeResultFromRust(_ request: String) -> String?"));
+        assert!(swift.contains("RustNotify.send(Self.plugin, kind)"));
+        assert!(swift.contains("RustNotify.send(Self.plugin, \"entitlements\")"));
+        assert!(swift.contains("private static let plugin = \"in_app_purchases\""));
+        for kind in ["products", "purchase", "restore"] {
+            assert!(
+                swift.contains(&format!("answer(request, \"{kind}\"")),
+                "{kind}"
+            );
+        }
+        // An error and a batch used to share one slot, so either could
+        // overwrite the other unread. Background errors now have their own.
+        assert!(swift.contains("private var entitlementsError: String?"));
+        assert!(kotlin.contains("private var entitlementsError: String? = null"));
+        assert!(!swift.contains("isProducts"));
+        assert!(!kotlin.contains("isProducts"));
+        // Play's listener does not say which launch it answers.
+        assert!(kotlin.contains("A purchase is already on screen."));
         assert!(
             production_source(include_str!("lib.rs"))
                 .contains("pub use in_app_purchases::{AttributedEntitlement, Entitlement, ExternalContentLinkToken")
         );
-        assert!(source.contains("pub fn finish(&mut self, transaction_id: &str, consume: bool)"),);
+        assert!(source.contains("pub fn finish(&self, transaction_id: &str, consume: bool)"),);
         assert!(source.contains("Subscription"));
         assert!(source.contains("pub struct SubscriptionOffer"));
         assert!(source.contains("pub will_auto_renew: bool"));
@@ -852,8 +1027,9 @@ mod tests {
         );
         let swift = include_str!("ios/Sources/InAppPurchasesPlugin.swift");
         let catalogue = include_str!("ios/Sources/StoreCatalogue.swift");
-        assert!(rust.contains("pub fn start_purchase_for_account"));
-        assert!(rust.contains("pub fn poll_attributed_entitlements"));
+        assert!(rust.contains("pub async fn purchase_for_account"));
+        assert!(rust.contains(") -> Result<Vec<AttributedEntitlement>, String> {"));
+        assert!(rust.contains("pub async fn next_attributed_entitlements"));
         assert!(rust.contains("call_unit_str(\"startPurchaseForAccountFromRust\", &payload)"));
         assert!(kotlin.contains("fun startPurchaseForAccountFromRust(payloadJson: String)"));
         assert!(kotlin.contains("setObfuscatedAccountId(accountToken)"));
@@ -871,6 +1047,8 @@ mod tests {
         let source = production_source(include_str!("media.rs"));
         let swift = include_str!("ios/Sources/MediaPlugin.swift");
         assert!(source.contains("#[manganis::ffi(\"src/ios\")]"));
+        assert!(source.contains("#[derive(Debug, Clone, Copy, Default)]\npub struct Media;"));
+        assert!(source.contains("crate::native::Shared<MediaHandle>"));
         assert!(source.contains(
             "pub fn setPlaybackActiveFromRust(this: &MediaPlugin, playbackJson: String);",
         ),);
@@ -905,30 +1083,30 @@ mod tests {
         );
         assert!(source.contains("use_context_provider(NativePlugins::default)"));
         assert!(source.contains("{children}"));
-        assert!(source.contains("pub auth: Signal<Auth>"));
-        assert!(source.contains("pub camera_microphone: Signal<CameraMicrophone>"));
-        assert!(source.contains("pub clipboard: Signal<Clipboard>"));
-        assert!(source.contains("pub deep_links: Signal<DeepLinks>"));
-        assert!(source.contains("pub external_url: Signal<ExternalUrl>"));
-        assert!(source.contains("pub geolocation: Signal<Geolocation>"));
-        assert!(source.contains("pub in_app_purchases: Signal<InAppPurchases>"));
-        assert!(source.contains("pub media: Signal<Media>"));
-        assert!(source.contains("pub storage: Signal<KeyValueStore>"));
-        assert!(source.contains("auth: Signal::new(Auth::new())"));
-        assert!(source.contains("camera_microphone: Signal::new(CameraMicrophone::new())"));
-        assert!(source.contains("clipboard: Signal::new(Clipboard::new())"));
-        assert!(source.contains("deep_links: Signal::new(DeepLinks::new())"));
-        assert!(source.contains("external_url: Signal::new(ExternalUrl::new())"));
-        assert!(source.contains("geolocation: Signal::new(Geolocation::new())"));
-        assert!(source.contains("in_app_purchases: Signal::new(InAppPurchases::new())"));
-        assert!(source.contains("media: Signal::new(Media::new())"));
-        assert!(source.contains("storage: Signal::new(KeyValueStore::new())"));
-        assert!(source.contains("pub notifications: Signal<Notifications>"));
-        assert!(source.contains("pub push_notifications: Signal<PushNotifications>"));
-        assert!(source.contains("pub updater: Signal<Updater>"));
-        assert!(source.contains("notifications: Signal::new(Notifications::new())"));
-        assert!(source.contains("push_notifications: Signal::new(PushNotifications::new())"));
-        assert!(source.contains("updater: Signal::new(Updater::new())"));
+        assert!(source.contains("pub auth: Auth,"));
+        assert!(source.contains("pub camera_microphone: CameraMicrophone,"));
+        assert!(source.contains("pub clipboard: Clipboard,"));
+        assert!(source.contains("pub deep_links: DeepLinks,"));
+        assert!(source.contains("pub external_url: ExternalUrl,"));
+        assert!(source.contains("pub geolocation: Geolocation,"));
+        assert!(source.contains("pub in_app_purchases: InAppPurchases,"));
+        assert!(source.contains("pub media: Media,"));
+        assert!(source.contains("pub storage: KeyValueStore,"));
+        assert!(source.contains("auth: Auth::new(),"));
+        assert!(source.contains("camera_microphone: CameraMicrophone::new(),"));
+        assert!(source.contains("clipboard: Clipboard::new(),"));
+        assert!(source.contains("deep_links: DeepLinks::new(),"));
+        assert!(source.contains("external_url: ExternalUrl::new(),"));
+        assert!(source.contains("geolocation: Geolocation::new(),"));
+        assert!(source.contains("in_app_purchases: InAppPurchases::new(),"));
+        assert!(source.contains("media: Media::new(),"));
+        assert!(source.contains("storage: KeyValueStore::new(),"));
+        assert!(source.contains("pub notifications: Notifications,"));
+        assert!(source.contains("pub push_notifications: PushNotifications,"));
+        assert!(source.contains("pub updater: Updater,"));
+        assert!(source.contains("notifications: Notifications::new(),"));
+        assert!(source.contains("push_notifications: PushNotifications::new(),"));
+        assert!(source.contains("updater: Updater::new(),"));
         assert!(source.contains("impl Default for NativePlugins"));
         assert!(source.contains("Self::new()"));
     }
@@ -937,7 +1115,7 @@ mod tests {
     fn ios_clipboard_plugin_supports_copy_and_scene_safe_share() {
         let swift = include_str!("ios/Sources/ClipboardPlugin.swift");
         let rust = include_str!("clipboard.rs");
-        assert!(rust.contains("pub fn copy_to_clipboard(&mut self, text: String)"));
+        assert!(rust.contains("pub async fn copy_to_clipboard(&self, text: String)"));
         assert!(rust.contains(
             "pub fn copyToClipboardFromRust(this: &ClipboardPlugin, text: String) -> String;",
         ),);
@@ -961,8 +1139,9 @@ mod tests {
         // A copy that reports success must have copied.
         assert!(rust.contains("arboard::Clipboard::new()"));
         assert!(rust.contains(".set_text(text)"));
-        // Opened lazily, so a server never opens a clipboard.
-        assert!(rust.contains("system: None"));
+        // Opened lazily, so a server never opens a clipboard, and kept for
+        // the process, so Linux keeps serving what was copied.
+        assert!(rust.contains("Mutex<Option<arboard::Clipboard>> = std::sync::Mutex::new(None)"));
         // Windows' sheet needs a title, and one handler at a time.
         assert!(rust.contains("IDataTransferManagerInterop"));
         assert!(rust.contains("ShowShareUIForWindow"));
@@ -972,8 +1151,75 @@ mod tests {
         assert_eq!(
             rust.matches("pub fn has_share_sheet(&self) -> bool")
                 .count(),
-            3
+            1
         );
+    }
+
+    /// The plugins that answer at once: one `Copy` handle for every target,
+    /// `&self` methods, and one native object per process.
+    #[test]
+    fn immediate_plugins_are_copy_handles_on_one_native_object() {
+        for (source, handle) in [
+            (include_str!("appearance.rs"), "SystemAppearance"),
+            (include_str!("clipboard.rs"), "Clipboard"),
+            (include_str!("external_url.rs"), "ExternalUrl"),
+            (include_str!("safe_area.rs"), "SafeArea"),
+            (include_str!("storage.rs"), "KeyValueStore"),
+        ] {
+            let source = production_source(source);
+            let declaration =
+                format!("#[derive(Debug, Clone, Copy, Default)]\npub struct {handle};");
+            assert_eq!(source.matches(&declaration).count(), 1, "{handle}");
+            assert_eq!(
+                source.matches(&format!("pub struct {handle}")).count(),
+                1,
+                "{handle}"
+            );
+            assert!(source.contains("pub const fn new() -> Self"), "{handle}");
+            assert!(source.contains("crate::native::Shared::new()"), "{handle}");
+            assert!(
+                source
+                    .lines()
+                    .filter(|line| line.contains("pub fn ") || line.contains("pub async fn "))
+                    .all(|line| !line.contains("&mut self")),
+                "{handle}"
+            );
+            assert!(!source.contains("pub fn poll_"), "{handle}");
+            assert!(!source.contains("pub fn take_"), "{handle}");
+        }
+    }
+
+    #[test]
+    fn web_clipboard_reports_a_refusal_and_external_urls_open_everywhere() {
+        let clipboard = production_source(include_str!("clipboard.rs"));
+        let external_url = production_source(include_str!("external_url.rs"));
+        let manifest = include_str!("../Cargo.toml");
+        // The browser's answer is a promise; only awaiting it shows a refusal.
+        assert!(
+            clipboard.contains(
+                "pub async fn copy_to_clipboard(&self, text: String) -> Result<(), String>"
+            )
+        );
+        assert!(
+            clipboard.contains("pub async fn share(&self, text: String) -> Result<(), String>")
+        );
+        assert!(clipboard.contains("wasm_bindgen_futures::JsFuture::from(promise)"));
+        assert!(manifest.contains(
+            "clipboard = [\"dep:arboard\", \"dep:windows\", \"dep:wasm-bindgen-futures\"]"
+        ));
+        // Desktop opens the URL rather than answering Ok for nothing, and
+        // never hands its opener a path.
+        assert!(external_url.contains("\"rundll32.exe\""));
+        assert!(external_url.contains("\"url.dll,FileProtocolHandler\""));
+        assert!(external_url.contains("\"/usr/bin/open\""));
+        assert!(external_url.contains("\"xdg-open\""));
+        assert!(external_url.contains("eq_ignore_ascii_case(\"file\")"));
+        // A browser opens a tab instead of navigating the app away.
+        assert!(
+            external_url
+                .contains("open_with_url_and_target_and_features(url, \"_blank\", \"noopener\")")
+        );
+        assert!(!external_url.contains(".assign("));
     }
 
     #[test]
@@ -1074,10 +1320,12 @@ mod tests {
                     .is_ok_and(|entry| entry.path().extension().is_some_and(|ext| ext == "swift"))
             })
             .count();
+        // Plus RustNotify.swift, which every build holds.
         assert_eq!(
-            on_disk, 16,
+            on_disk, 17,
             "a new Swift file needs a plugin in Package.swift"
         );
+        assert!(manifest.contains("let commonSources = [\"RustNotify.swift\"]"));
 
         // dx installs the first dynamic library it builds. Only the product
         // build.rs names may be one: each plugin's own block asks for a
@@ -1122,12 +1370,9 @@ mod tests {
         // there for the app's package and certificate, so a library carrying
         // its own could only ever authenticate the app it shipped with.
         assert!(auth.contains(
-            "pub fn start_google_auth(&mut self, server_client_id: &str) -> Result<(), String>",
-        ),);
-        assert!(
-            auth.contains("pub fn poll_auth_result(&mut self) -> Result<Option<String>, String>",)
-        );
-        assert!(auth.contains("pub fn is_auth_awaiting(&mut self) -> bool"));
+            "pub async fn sign_in_with_google(&self, client_id: &str) -> Result<Option<String>, String>",
+        ));
+        assert!(auth.contains("plugin.call_unit_str(\"startGoogleAuthFromRust\", client_id)"));
         assert!(kotlin_auth.contains("fun startGoogleAuthFromRust(serverClientId: String)"));
         assert!(kotlin_auth.contains("fun getPendingResult(): String?"));
         assert!(kotlin_auth.contains("fun getAuthState(): String"));
@@ -1139,10 +1384,12 @@ mod tests {
 
         // The nonce-binding start: Rust passes two strings to a Kotlin method of
         // that name and shape, which sets the nonce on the Google ID option.
-        assert!(auth.contains("pub fn start_google_auth_with_nonce("));
-        assert!(auth.contains(
-            "call_unit_str_str(\"startGoogleAuthWithNonceFromRust\", server_client_id, nonce)",
-        ));
+        assert!(auth.contains("pub async fn sign_in_with_google_nonce("));
+        assert!(
+            auth.contains(
+                "call_unit_str_str(\"startGoogleAuthWithNonceFromRust\", client_id, nonce)",
+            )
+        );
         assert!(kotlin_auth.contains(
             "fun startGoogleAuthWithNonceFromRust(serverClientId: String, nonce: String)",
         ));
@@ -1176,7 +1423,7 @@ mod tests {
         // Only the return link with a query, so the app's own `/open` link
         // does not end the attempt.
         assert!(kotlin_auth.contains("!link.query.isNullOrEmpty()"));
-        // The polled result and state are the ones Google uses.
+        // The result slot and state are the ones Google uses.
         assert!(kotlin_auth.contains("fun getPendingResult(): String?"));
     }
 
@@ -1291,6 +1538,21 @@ mod tests {
         assert!(updater.contains("let Some(url) = platform::Native::download_url(&candidate)?"));
         // Network and installing happen off the Dioxus thread.
         assert!(updater.contains("std::thread::Builder::new()"));
+        // Every state change wakes whatever follows the state, and the
+        // system installer's answer is notified from Kotlin, not polled.
+        assert!(
+            updater
+                .contains("pub async fn state_changed(&self, seen: &UpdaterState) -> UpdaterState")
+        );
+        assert!(updater.contains("pub fn state(&self) -> UpdaterState"));
+        assert!(updater.contains("crate::notify::wake(\"updater\", \"state\")"));
+        assert!(updater.contains("crate::notify::listen(\"updater\", \"state\")"));
+        assert!(updater.contains("#[derive(Debug, Clone, Copy, Default)]\npub struct Updater;"));
+        assert!(
+            installer.contains("@JvmStatic external fun notifyRust(plugin: String, kind: String)")
+        );
+        assert!(installer.contains("private const val PLUGIN = \"updater\""));
+        assert!(installer.contains("notify(\"state\")"));
         // The Rust ↔ Kotlin calls, by name, in the module that has each.
         for method in [
             "dataDirectoryFromRust",
@@ -1372,11 +1634,44 @@ mod tests {
         let swift = include_str!("ios/Sources/NotificationsPlugin.swift");
         let relay = include_str!("ios/Sources/NotificationCenterRelay.swift");
         assert!(
-            source.contains(
-                "pub fn take_event(&mut self) -> Result<Option<NotificationEvent>, String>"
-            )
+            source.contains("pub async fn next_event(&self) -> Result<NotificationEvent, String>")
         );
-        assert!(source.contains("pub fn new() -> Self"));
+        assert!(source.contains(
+            "pub async fn request_permissions(&self) -> Result<PermissionState, String>"
+        ));
+        assert!(!source.contains("pub fn take_event"));
+        assert!(source.contains("pub const fn new() -> Self"));
+        // Every queued event and every permission answer wakes Rust, from the
+        // receivers and the service too (guarded, for a process without Rust).
+        assert!(
+            plugin.contains("@JvmStatic external fun notifyRust(plugin: String, kind: String)")
+        );
+        assert!(plugin.contains("catch (_: UnsatisfiedLinkError)"));
+        assert!(plugin.contains("notify(\"permissions\")"));
+        assert!(store.contains("NotificationsPlugin.notify(\"event\")"));
+        assert!(receivers.contains("EventQueue.push("));
+        assert!(relay.contains("RustNotify.send(\"notifications\", \"event\")"));
+        assert!(swift.contains("RustNotify.send(\"notifications\", \"permissions\")"));
+        assert!(swift.contains("RustNotify.send(\"notifications\", \"answer\")"));
+        assert!(swift.contains("public func setNotifyFromRust(_ address: UInt64)"));
+        assert!(source.contains("setNotifyFromRust(&created, crate::notify::swift_address())"));
+        // iOS answers through completion handlers: awaited, never waited for
+        // on the calling thread.
+        for method in [
+            "startCheckPermissionsFromRust",
+            "startShowFromRust",
+            "startPendingFromRust",
+            "startActiveFromRust",
+            "takeAnswerFromRust",
+        ] {
+            assert!(source.contains(&format!("pub fn {method}(")), "{method}");
+            assert!(
+                swift.contains(&format!("public func {method}(")),
+                "{method}"
+            );
+        }
+        assert!(!swift.contains("DispatchSemaphore"));
+        assert!(!plugin.contains("CountDownLatch"));
         // Android: alarms re-armed after a reboot, exact only when allowed,
         // and the restricted permission left for the app to claim.
         assert!(manifest.contains("android.permission.POST_NOTIFICATIONS"));
@@ -1484,7 +1779,29 @@ mod tests {
         let swift = include_str!("ios/Sources/PushNotificationsPlugin.swift");
         assert!(manifest.contains("push-notifications = [\"notifications\"]"));
         assert!(gradle.contains("com.google.firebase:firebase-messaging"));
-        assert!(source.contains("pub fn register(&mut self, firebase: Option<&FirebaseOptions>)"));
+        assert!(source.contains(
+            "pub async fn register(&self, firebase: Option<&FirebaseOptions>) -> Result<PushToken, String>"
+        ));
+        assert!(source.contains("pub async fn next_event(&self) -> Result<PushEvent, String>"));
+        assert!(!source.contains("pub fn take_event"));
+        // The registration's answer and every queued event wake Rust; FCM's
+        // service may run where Rust is not loaded, so the call is guarded.
+        assert!(
+            kotlin.contains("@JvmStatic external fun notifyRust(plugin: String, kind: String)")
+        );
+        assert!(kotlin.contains("catch (_: UnsatisfiedLinkError)"));
+        assert!(kotlin.contains("fun takeRegistrationFromRust()"));
+        assert!(source.contains("\"takeRegistrationFromRust\""));
+        assert!(service.contains("PushNotificationsPlugin.notify(\"token\")"));
+        assert!(service.contains("PushNotificationsPlugin.notify(\"event\")"));
+        assert!(swift.contains("RustNotify.send(\"push_notifications\", \"token\")"));
+        assert!(swift.contains("public func takeRegistrationFromRust()"));
+        assert!(swift.contains("public func setNotifyFromRust(_ address: UInt64)"));
+        assert!(source.contains("setNotifyFromRust(&created, crate::notify::swift_address())"));
+        assert!(
+            include_str!("ios/Sources/NotificationCenterRelay.swift")
+                .contains("RustNotify.send(\"push_notifications\", \"event\")")
+        );
         // A generated Gradle project cannot run the google-services plugin,
         // so Firebase is initialized from values passed at run time.
         assert!(kotlin.contains("FirebaseApp.initializeApp(context, options)"));
@@ -1495,34 +1812,6 @@ mod tests {
         assert!(swift.contains("class_addMethod"));
         assert!(swift.contains("didRegisterForRemoteNotificationsWithDeviceToken"));
         assert!(swift.contains("registerForRemoteNotifications()"));
-    }
-
-    #[test]
-    fn plugin_wrapper_constructors_stay_crate_private_and_lazy() {
-        for (source, plugin_type, handle_type) in [
-            (
-                production_source(include_str!("auth.rs")),
-                "AuthPlugin",
-                "AuthHandle",
-            ),
-            (
-                production_source(include_str!("clipboard.rs")),
-                "ClipboardPlugin",
-                "ClipboardHandle",
-            ),
-            (
-                production_source(include_str!("external_url.rs")),
-                "ExternalUrlPlugin",
-                "ExternalUrlHandle",
-            ),
-        ] {
-            assert!(source.contains("pub fn new() -> Self"));
-            assert!(source.contains(&format!("plugin: Option<{handle_type}>")));
-            assert!(source.contains("Self { plugin: None }"));
-            assert!(source.contains("self.plugin = Some("));
-            assert!(source.contains(&format!("{plugin_type}::new()")));
-            assert!(!source.contains(&format!("plugin: Result<{plugin_type}, String>")));
-        }
     }
 
     /// The classes named in a module's Rust source, which the bridge resolves

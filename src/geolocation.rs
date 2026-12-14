@@ -34,6 +34,8 @@ unsafe extern "Swift" {
     pub fn checkPermissionsFromRust(this: &GeolocationPlugin) -> Option<String>;
 
     pub fn requestPermissionsFromRust(this: &GeolocationPlugin);
+
+    pub fn setNotifyFromRust(this: &GeolocationPlugin, address: u64);
 }
 
 /// Location permission, split by precision.
@@ -112,30 +114,27 @@ pub enum LocationState {
     /// Not looking for a fix.
     #[default]
     Idle,
-    /// A request is in flight; keep polling
-    /// `Geolocation::poll_position`.
+    /// A [`current_position`](Geolocation::current_position) is in flight.
     Locating,
 }
 
 /// The device's location.
 ///
-/// Getting a fix is asynchronous everywhere and can take seconds, so this
-/// starts a request and polls for the answer rather than blocking. That follows
-/// [`crate::Auth`], and for the same reason: the call arrives on a Dioxus
-/// effect thread, and blocking it would stall the app for as long as the fix
-/// takes. On iOS blocking would not even work — `CLLocationManager` delivers on
-/// the main queue, which a blocked worker thread is not.
+/// A fix takes seconds, so [`current_position`](Geolocation::current_position)
+/// is an `async fn`: the native side tells Rust when the fix is stored, and the
+/// future wakes then (`docs/callbacks.md`). Nothing blocks a Dioxus thread,
+/// and nothing polls.
 ///
 /// ```rust,ignore
-/// let mut plugins = use_context::<NativePlugins>();
-///
-/// // Ask once.
-/// plugins.geolocation.write().start_position_request(PositionOptions::default())?;
-///
-/// // Then poll wherever the UI updates.
-/// if let Ok(Some(position)) = plugins.geolocation.write().poll_position() {
+/// let geolocation = use_context::<NativePlugins>().geolocation;
+/// spawn(async move {
+///     if geolocation.check_permissions()?.location != PermissionState::Granted {
+///         geolocation.request_permissions().await?;
+///     }
+///     let position = geolocation.current_position(PositionOptions::default()).await?;
 ///     println!("{}, {}", position.coords.latitude, position.coords.longitude);
-/// }
+///     Ok::<_, String>(())
+/// });
 /// ```
 ///
 /// Permissions are declared in `Dioxus.toml`, not here — the Dioxus CLI maps
@@ -144,191 +143,168 @@ pub enum LocationState {
 /// plugin only asks the user at runtime, which Android additionally requires.
 ///
 /// The web build is inert rather than wrapping the browser Geolocation API: a
-/// page can call `navigator.geolocation` itself, and doing it here would put a
-/// permission prompt behind an API shaped for native asynchrony. Desktop is inert
-/// too. Callers need no cfg of their own.
-#[cfg(any(target_os = "android", target_os = "ios"))]
-pub struct Geolocation {
-    plugin: Option<GeolocationHandle>,
-}
-
-/// The inert location facade: see the native [`Geolocation`] for the contract.
-#[cfg(any(target_arch = "wasm32", desktop))]
+/// page can call `navigator.geolocation` itself. Desktop is inert too. There a
+/// position request fails at once with an error saying so, and permissions
+/// read [`PermissionState::Prompt`]. Callers need no cfg of their own.
+#[derive(Debug, Clone, Copy, Default)]
 pub struct Geolocation;
 
 #[cfg(any(target_os = "android", target_os = "ios"))]
-impl Geolocation {
-    /// A handle that opens the platform plugin on first use. Public so code
-    /// outside a component (a `#[host]` function in a hosted app) can hold one;
-    /// in components, use [`crate::NativePlugins`].
-    pub fn new() -> Self {
-        Self { plugin: None }
-    }
+static PLUGIN: crate::native::Shared<GeolocationHandle> = crate::native::Shared::new();
 
-    fn get_plugin(&mut self) -> Result<&GeolocationHandle, String> {
-        if self.plugin.is_none() {
-            #[cfg(target_os = "android")]
-            let created = GeolocationHandle::new(GEOLOCATION_CLASS)?;
+#[cfg(any(target_os = "android", target_os = "ios"))]
+fn plugin() -> Result<&'static GeolocationHandle, String> {
+    PLUGIN.get(|| {
+        #[cfg(target_os = "android")]
+        return GeolocationHandle::new(GEOLOCATION_CLASS);
 
-            #[cfg(target_os = "ios")]
+        #[cfg(target_os = "ios")]
+        {
             let created = GeolocationPlugin::new()
                 .map_err(|error| format!("Failed to create GeolocationPlugin: {error:?}"))?;
-            self.plugin = Some(created);
+            setNotifyFromRust(&created, crate::notify::swift_address())?;
+            Ok(created)
         }
-        Ok(self.plugin.as_ref().unwrap())
-    }
-
-    /// Construct the native plugin without asking for anything yet.
-    pub fn prepare(&mut self) -> Result<(), String> {
-        self.get_plugin()?;
-        Ok(())
-    }
-
-    /// Whether the app may read location right now.
-    ///
-    /// Cheap on both platforms, so this is the thing to poll after
-    /// [`request_permissions`](Geolocation::request_permissions) rather than
-    /// waiting on a callback.
-    pub fn check_permissions(&mut self) -> Result<PermissionStatus, String> {
-        let plugin = self.get_plugin()?;
-
-        #[cfg(target_os = "android")]
-        let reported = plugin.call_string("checkPermissionsFromRust")?;
-
-        #[cfg(target_os = "ios")]
-        let reported = checkPermissionsFromRust(plugin)?;
-        let json =
-            reported.ok_or_else(|| "Geolocation permissions were not reported".to_string())?;
-        serde_json::from_str(&json)
-            .map_err(|error| format!("Failed to read permission status: {error}"))
-    }
-
-    /// Show the system permission prompt.
-    ///
-    /// Returns as soon as the prompt is raised; the answer arrives through
-    /// [`check_permissions`](Geolocation::check_permissions). Both platforms
-    /// only ever prompt once per install, so a `Denied` result stays denied
-    /// until the user changes it in Settings.
-    pub fn request_permissions(&mut self) -> Result<(), String> {
-        let plugin = self.get_plugin()?;
-
-        #[cfg(target_os = "android")]
-        plugin.call_unit("requestPermissionsFromRust")?;
-
-        #[cfg(target_os = "ios")]
-        requestPermissionsFromRust(plugin)?;
-        Ok(())
-    }
-
-    /// Start looking for a fix.
-    ///
-    /// A cached fix no older than
-    /// [`maximum_age`](PositionOptions::maximum_age) resolves the request
-    /// immediately; otherwise the platform is asked for a fresh one. Starting a
-    /// second request while one is in flight replaces it.
-    pub fn start_position_request(&mut self, options: PositionOptions) -> Result<(), String> {
-        let options = serde_json::to_string(&options)
-            .map_err(|error| format!("Failed to encode position options: {error}"))?;
-        let plugin = self.get_plugin()?;
-
-        #[cfg(target_os = "android")]
-        plugin.call_unit_str("startPositionRequestFromRust", &options)?;
-
-        #[cfg(target_os = "ios")]
-        startPositionRequestFromRust(plugin, options)?;
-        Ok(())
-    }
-
-    /// Whether a request is still in flight.
-    pub fn location_state(&mut self) -> LocationState {
-        let Ok(plugin) = self.get_plugin() else {
-            return LocationState::Idle;
-        };
-
-        #[cfg(target_os = "android")]
-        let state = plugin
-            .call_string("getLocationStateFromRust")
-            .ok()
-            .flatten();
-
-        #[cfg(target_os = "ios")]
-        let state = getLocationStateFromRust(plugin).ok().flatten();
-        match state.as_deref() {
-            Some("locating") => LocationState::Locating,
-            _ => LocationState::Idle,
-        }
-    }
-
-    /// Take the fix once it arrives.
-    ///
-    /// `Ok(None)` while the request is still running or when nothing was asked
-    /// for. The position is handed over once and then cleared, so a second poll
-    /// returns `Ok(None)` rather than the same fix again. A failed or timed-out
-    /// request surfaces as `Err`, and also clears.
-    pub fn poll_position(&mut self) -> Result<Option<Position>, String> {
-        let plugin = self.get_plugin()?;
-
-        #[cfg(target_os = "android")]
-        let taken = plugin.call_string("takePositionFromRust")?;
-
-        #[cfg(target_os = "ios")]
-        let taken = takePositionFromRust(plugin)?;
-        let Some(json) = taken else {
-            return Ok(None);
-        };
-        let value: serde_json::Value = serde_json::from_str(&json)
-            .map_err(|error| format!("Failed to read position: {error}"))?;
-        if let Some(error) = value.get("error").and_then(|error| error.as_str()) {
-            return Err(error.to_string());
-        }
-        let position = serde_json::from_value(value)
-            .map_err(|error| format!("Failed to read position: {error}"))?;
-        Ok(Some(position))
-    }
+    })
 }
 
-#[cfg(any(target_arch = "wasm32", desktop))]
 impl Geolocation {
-    /// A handle that opens the platform plugin on first use. Public so code
-    /// outside a component (a `#[host]` function in a hosted app) can hold one;
-    /// in components, use [`crate::NativePlugins`].
-    pub fn new() -> Self {
+    /// A handle on the process-wide plugin, which is made on first use.
+    pub const fn new() -> Self {
         Self
     }
 
-    /// No-op: nothing native to construct on these targets.
-    pub fn prepare(&mut self) -> Result<(), String> {
+    /// Construct the native plugin without asking for anything yet.
+    pub fn prepare(&self) -> Result<(), String> {
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        plugin()?;
         Ok(())
     }
 
-    /// Always [`PermissionState::Prompt`]: nothing here grants location.
-    pub fn check_permissions(&mut self) -> Result<PermissionStatus, String> {
-        Ok(PermissionStatus::default())
+    /// Whether the app may read location right now. Cheap: it asks the
+    /// platform, which answers at once.
+    pub fn check_permissions(&self) -> Result<PermissionStatus, String> {
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        return Ok(PermissionStatus::default());
+
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        {
+            let plugin = plugin()?;
+            #[cfg(target_os = "android")]
+            let reported = plugin.call_string("checkPermissionsFromRust")?;
+            #[cfg(target_os = "ios")]
+            let reported = checkPermissionsFromRust(plugin)?;
+            let json =
+                reported.ok_or_else(|| "Geolocation permissions were not reported".to_string())?;
+            serde_json::from_str(&json)
+                .map_err(|error| format!("Failed to read permission status: {error}"))
+        }
     }
 
-    /// No-op: use the browser's own Geolocation API on the web.
-    pub fn request_permissions(&mut self) -> Result<(), String> {
-        Ok(())
+    /// Show the system permission prompt, and return the state once the user
+    /// has answered. Both platforms prompt only once per install: when there
+    /// is nothing to ask (granted, or refused for good), this answers at once
+    /// with the state as it is.
+    pub async fn request_permissions(&self) -> Result<PermissionStatus, String> {
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        {
+            let current = self.check_permissions()?;
+            let undecided = |state: &PermissionState| {
+                matches!(
+                    state,
+                    PermissionState::Prompt | PermissionState::PromptWithRationale
+                )
+            };
+            if !undecided(&current.location) && !undecided(&current.coarse_location) {
+                return Ok(current);
+            }
+            let mut answered = crate::notify::listen("geolocation", "permissions");
+            let plugin = plugin()?;
+            #[cfg(target_os = "android")]
+            plugin.call_unit("requestPermissionsFromRust")?;
+            #[cfg(target_os = "ios")]
+            requestPermissionsFromRust(plugin)?;
+            answered.changed().await;
+        }
+        self.check_permissions()
     }
 
-    /// No-op: no request is ever started on these targets.
-    pub fn start_position_request(&mut self, _options: PositionOptions) -> Result<(), String> {
-        Ok(())
+    /// The device's position.
+    ///
+    /// A cached fix no older than [`maximum_age`](PositionOptions::maximum_age)
+    /// answers at once; otherwise the platform is asked for a fresh one, for up
+    /// to [`timeout`](PositionOptions::timeout). A request made while one is in
+    /// flight replaces it, and both futures get the newer answer.
+    pub async fn current_position(&self, options: PositionOptions) -> Result<Position, String> {
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        {
+            let _ = options;
+            Err("Geolocation is not available here; on the web, use navigator.geolocation".into())
+        }
+
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        {
+            let options = serde_json::to_string(&options)
+                .map_err(|error| format!("Failed to encode position options: {error}"))?;
+            let plugin = plugin()?;
+            crate::notify::request(
+                "geolocation",
+                "position",
+                || {
+                    #[cfg(target_os = "android")]
+                    plugin.call_unit_str("startPositionRequestFromRust", &options)?;
+                    #[cfg(target_os = "ios")]
+                    startPositionRequestFromRust(plugin, options.clone())?;
+                    Ok(())
+                },
+                || take_position(plugin),
+            )
+            .await?
+        }
     }
 
-    /// Always [`LocationState::Idle`].
-    pub fn location_state(&mut self) -> LocationState {
-        LocationState::Idle
-    }
+    /// Whether a position request is in flight.
+    pub fn location_state(&self) -> LocationState {
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        return LocationState::Idle;
 
-    /// Always `None`: nothing on these targets produces a fix.
-    pub fn poll_position(&mut self) -> Result<Option<Position>, String> {
-        Ok(None)
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        {
+            let Ok(plugin) = plugin() else {
+                return LocationState::Idle;
+            };
+            #[cfg(target_os = "android")]
+            let state = plugin
+                .call_string("getLocationStateFromRust")
+                .ok()
+                .flatten();
+            #[cfg(target_os = "ios")]
+            let state = getLocationStateFromRust(plugin).ok().flatten();
+            match state.as_deref() {
+                Some("locating") => LocationState::Locating,
+                _ => LocationState::Idle,
+            }
+        }
     }
 }
 
-impl Default for Geolocation {
-    fn default() -> Self {
-        Self::new()
+/// The stored answer, once: `Ok(None)` until there is one, then the position
+/// or the request's error.
+#[cfg(any(target_os = "android", target_os = "ios"))]
+fn take_position(plugin: &GeolocationHandle) -> Result<Option<Result<Position, String>>, String> {
+    #[cfg(target_os = "android")]
+    let taken = plugin.call_string("takePositionFromRust")?;
+    #[cfg(target_os = "ios")]
+    let taken = takePositionFromRust(plugin)?;
+    let Some(json) = taken else {
+        return Ok(None);
+    };
+    let value: serde_json::Value =
+        serde_json::from_str(&json).map_err(|error| format!("Failed to read position: {error}"))?;
+    if let Some(error) = value.get("error").and_then(|error| error.as_str()) {
+        return Ok(Some(Err(error.to_string())));
     }
+    Ok(Some(serde_json::from_value(value).map_err(|error| {
+        format!("Failed to read position: {error}")
+    })))
 }

@@ -61,6 +61,25 @@ mod platform;
 ))]
 use std::path::PathBuf;
 
+#[cfg(any(
+    target_os = "android",
+    target_os = "ios",
+    windows,
+    target_os = "macos",
+    target_os = "linux"
+))]
+use std::time::{Duration, Instant};
+
+/// How often a download reports its progress, at most.
+#[cfg(any(
+    target_os = "android",
+    target_os = "ios",
+    windows,
+    target_os = "macos",
+    target_os = "linux"
+))]
+const PROGRESS_INTERVAL: Duration = Duration::from_millis(200);
+
 /// Where to look for updates and how to tell a genuine one.
 ///
 /// ```rust,ignore
@@ -148,7 +167,8 @@ pub struct DownloadProgress {
     pub bytes_total: Option<u64>,
 }
 
-/// What the updater is doing, for the UI to poll.
+/// What the updater is doing: read it with [`Updater::state`], and wait for
+/// the next one with [`Updater::state_changed`].
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum UpdaterState {
     /// Nothing asked for yet.
@@ -211,9 +231,22 @@ mod shared {
     /// the provider, one an app made itself) sees the same check.
     static SHARED: Mutex<Option<Shared>> = Mutex::new(None);
 
+    /// Every read and write of the state goes through here, so a change is
+    /// never missed: one that alters `state` wakes `("updater", "state")`,
+    /// after the lock is released, since a woken task may read the state at
+    /// once.
     pub(super) fn with<T>(action: impl FnOnce(&mut Shared) -> T) -> T {
-        let mut guard = SHARED.lock().unwrap_or_else(|error| error.into_inner());
-        action(guard.get_or_insert_with(Shared::default))
+        let (answer, changed) = {
+            let mut guard = SHARED.lock().unwrap_or_else(|error| error.into_inner());
+            let shared = guard.get_or_insert_with(Shared::default);
+            let before = shared.state.clone();
+            let answer = action(shared);
+            (answer, shared.state != before)
+        };
+        if changed {
+            crate::notify::wake("updater", "state");
+        }
+        answer
     }
 }
 
@@ -221,19 +254,29 @@ mod shared {
 /// for this platform, verifies its minisign signature, and installs it.
 ///
 /// ```rust,ignore
-/// let mut updater = Updater::new();
+/// let updater = Updater::new();
 /// updater.configure(
 ///     UpdaterConfig::new(UPDATER_PUBLIC_KEY, env!("CARGO_PKG_VERSION"))
 ///         .endpoint("https://updates.example.com/{{target}}/{{arch}}/{{current_version}}"),
 /// )?;
 /// updater.start_check()?;
-/// // ...then poll:
-/// match updater.state() {
-///     UpdaterState::Available(_) => updater.start_download()?,
-///     UpdaterState::Ready(_) => updater.install()?, // offer it first
-///     _ => {}
-/// }
+/// // ...then follow the state as it changes:
+/// spawn(async move {
+///     let mut state = updater.state();
+///     loop {
+///         state = updater.state_changed(&state).await;
+///         match &state {
+///             UpdaterState::Available(_) => { let _ = updater.start_download(); }
+///             UpdaterState::Ready(_) => { /* offer it, then */ let _ = updater.install(); }
+///             _ => {}
+///         }
+///     }
+/// });
 /// ```
+///
+/// The steps return at once and report through the state rather than being
+/// `async fn`s of their own: a download passes through many states on its
+/// way to [`UpdaterState::Ready`], and a UI wants each of them.
 ///
 /// Every handle shares one process-wide state, so `Updater::new()` anywhere
 /// and the `updater` field of [`NativePlugins`](crate::NativePlugins) are the
@@ -244,11 +287,41 @@ mod shared {
 /// is checked over the downloaded file, before any installer sees it. Each
 /// platform then applies its own check on top (an APK must be signed by the
 /// same key as the installed app; iOS checks its provisioning).
+#[derive(Debug, Clone, Copy, Default)]
 pub struct Updater;
 
-impl Default for Updater {
-    fn default() -> Self {
-        Self::new()
+impl Updater {
+    /// The state once it differs from `seen`: at once if it already does,
+    /// else when it next changes.
+    ///
+    /// Pass the last state you showed, so a change between two calls is never
+    /// missed:
+    ///
+    /// ```rust,ignore
+    /// let mut state = updater.state();
+    /// loop {
+    ///     show(&state);
+    ///     state = updater.state_changed(&state).await;
+    /// }
+    /// ```
+    ///
+    /// Every step reports here: a check's answer, download progress (a few
+    /// times a second), the result, and the system installer's answer on
+    /// Android. In a hosted page the change is the host's, as its event
+    /// stream delivers it. In a browser the state never changes, so this
+    /// never returns.
+    pub async fn state_changed(&self, seen: &UpdaterState) -> UpdaterState {
+        // Made before reading, so a change in between wakes it. Reading also
+        // opens a hosted page's event stream, which is what wakes it there,
+        // and on Android settles an install the system has already answered.
+        let mut changed = crate::notify::listen("updater", "state");
+        loop {
+            let state = self.state();
+            if state != *seen {
+                return state;
+            }
+            changed.changed().await;
+        }
     }
 }
 
@@ -261,13 +334,13 @@ impl Default for Updater {
 ))]
 impl Updater {
     /// A handle on the process-wide updater.
-    pub fn new() -> Self {
+    pub const fn new() -> Self {
         Self
     }
 
     /// Set where to check and which key to trust. Call it before the first
     /// check; calling it again replaces the configuration.
-    pub fn configure(&mut self, config: UpdaterConfig) -> Result<(), String> {
+    pub fn configure(&self, config: UpdaterConfig) -> Result<(), String> {
         release::public_key(&config.pubkey)?;
         semver::Version::parse(config.current_version.trim_start_matches('v')).map_err(
             |error| {
@@ -292,7 +365,7 @@ impl Updater {
 
     /// The configured current version, or `None` before
     /// [`configure`](Updater::configure).
-    pub fn current_version(&mut self) -> Option<String> {
+    pub fn current_version(&self) -> Option<String> {
         shared::with(|shared| {
             shared
                 .config
@@ -301,9 +374,10 @@ impl Updater {
         })
     }
 
-    /// Ask the update server whether there is something newer. Returns at once;
-    /// poll [`state`](Updater::state) for the answer.
-    pub fn start_check(&mut self) -> Result<(), String> {
+    /// Ask the update server whether there is something newer. Returns at
+    /// once; the answer arrives as a new [`state`](Updater::state), which
+    /// [`state_changed`](Updater::state_changed) waits for.
+    pub fn start_check(&self) -> Result<(), String> {
         let config = Self::begin(UpdaterState::Checking, "start_check")?;
         Self::spawn(move || {
             let outcome = (|| {
@@ -341,8 +415,8 @@ impl Updater {
     }
 
     /// Download and verify the release the last check found. Returns at once;
-    /// poll [`state`](Updater::state) for progress and the result.
-    pub fn start_download(&mut self) -> Result<(), String> {
+    /// progress and the result arrive as new [`state`](Updater::state)s.
+    pub fn start_download(&self) -> Result<(), String> {
         let candidate = shared::with(|shared| shared.candidate.clone())
             .ok_or("There is no update to download: run a check first")?;
         let update = candidate.update.clone();
@@ -359,7 +433,15 @@ impl Updater {
                 let Some(url) = platform::Native::download_url(&candidate)? else {
                     return Ok(None);
                 };
+                // A few reports a second: each change wakes whatever follows
+                // the state, and a fast link reads in chunks of a few
+                // kilobytes, which would wake it thousands of times.
+                let mut reported = None::<Instant>;
                 let mut report = |bytes_done: u64, bytes_total: Option<u64>| {
+                    if reported.is_some_and(|at| at.elapsed() < PROGRESS_INTERVAL) {
+                        return;
+                    }
+                    reported = Some(Instant::now());
                     shared::with(|shared| {
                         shared.state = UpdaterState::Downloading {
                             update: update.clone(),
@@ -404,7 +486,7 @@ impl Updater {
     ///   version. On success this **exits the process**, so save anything that
     ///   needs saving first.
     /// - **iOS**: opens the install link, and iOS takes over.
-    pub fn install(&mut self) -> Result<(), String> {
+    pub fn install(&self) -> Result<(), String> {
         let (candidate, file) = shared::with(|shared| {
             let candidate = shared.candidate.clone().ok_or("There is no update")?;
             let file = match shared.downloaded.clone() {
@@ -434,8 +516,11 @@ impl Updater {
     }
 
     /// What the updater is doing now.
-    pub fn state(&mut self) -> UpdaterState {
+    pub fn state(&self) -> UpdaterState {
         let state = shared::with(|shared| shared.state.clone());
+        // The system installer's answer is read here rather than pushed into
+        // the state: Android notifies `("updater", "state")` when it arrives,
+        // so whatever waits in `state_changed` reads it through this.
         if let UpdaterState::Installing(update) = &state
             && let Some(next) = platform::Native::install_progress(update)
         {
@@ -488,17 +573,17 @@ impl Updater {
 impl Updater {
     /// The inert updater: the web build, where a deploy is the update. A hosted page's updater
     /// is its host's: the calls go there, and the state comes back with the host's snapshot.
-    pub fn new() -> Self {
+    pub const fn new() -> Self {
         Self
     }
 
     /// No-op: the host configures its own updater.
-    pub fn configure(&mut self, _config: UpdaterConfig) -> Result<(), String> {
+    pub fn configure(&self, _config: UpdaterConfig) -> Result<(), String> {
         Ok(())
     }
 
     /// `None` in a browser; the host's version in a hosted page.
-    pub fn current_version(&mut self) -> Option<String> {
+    pub fn current_version(&self) -> Option<String> {
         #[cfg(all(feature = "hosted-page", target_arch = "wasm32"))]
         return crate::hosted::page::value("updater.version")
             .and_then(|version| version.as_str().map(str::to_owned));
@@ -507,28 +592,29 @@ impl Updater {
     }
 
     /// No-op in a browser: the state stays [`UpdaterState::Idle`].
-    pub fn start_check(&mut self) -> Result<(), String> {
+    pub fn start_check(&self) -> Result<(), String> {
         crate::forward_to_host!("updater", "start_check", {});
         #[allow(unreachable_code, reason = "A hosted page has already returned.")]
         Ok(())
     }
 
     /// No-op in a browser.
-    pub fn start_download(&mut self) -> Result<(), String> {
+    pub fn start_download(&self) -> Result<(), String> {
         crate::forward_to_host!("updater", "start_download", {});
         #[allow(unreachable_code, reason = "A hosted page has already returned.")]
         Ok(())
     }
 
     /// No-op in a browser.
-    pub fn install(&mut self) -> Result<(), String> {
+    pub fn install(&self) -> Result<(), String> {
         crate::forward_to_host!("updater", "install", {});
         #[allow(unreachable_code, reason = "A hosted page has already returned.")]
         Ok(())
     }
 
-    /// [`UpdaterState::Idle`] in a browser; the host's state in a hosted page.
-    pub fn state(&mut self) -> UpdaterState {
+    /// [`UpdaterState::Idle`] in a browser; the host's state in a hosted page,
+    /// which the host's event stream keeps current.
+    pub fn state(&self) -> UpdaterState {
         #[cfg(all(feature = "hosted-page", target_arch = "wasm32"))]
         return crate::hosted::page::value("updater.state")
             .and_then(|state| serde_json::from_value(state).ok())

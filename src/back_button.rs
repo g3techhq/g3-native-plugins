@@ -1,3 +1,5 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+
 #[cfg(target_os = "android")]
 #[manganis::ffi("src/android/back_button")]
 unsafe extern "Kotlin" {
@@ -52,209 +54,141 @@ pub const NATIVE_BACK_EVENT: &str = "g3nativeback";
 ///
 /// On the web the browser owns back, and desktop has no equivalent gesture, so
 /// both are no-ops and callers need no cfg of their own.
+///
+/// The press reaches the page as an event, not Rust, so nothing here waits on
+/// the native side. There is one Back per process: every handle drives the
+/// same native plugin and shares whether it intercepts.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct BackButton;
+
 #[cfg(target_os = "android")]
-pub struct BackButton {
-    plugin: Option<crate::android_bridge::AndroidPlugin>,
-    intercepting: bool,
-}
+type BackButtonHandle = crate::android_bridge::AndroidPlugin;
 
 #[cfg(target_os = "ios")]
-/// The iOS left-edge back-swipe bridge.
-pub struct BackButton {
-    plugin: Option<BackButtonPlugin>,
-    intercepting: bool,
+type BackButtonHandle = BackButtonPlugin;
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+static PLUGIN: crate::native::Shared<BackButtonHandle> = crate::native::Shared::new();
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+fn plugin() -> Result<&'static BackButtonHandle, String> {
+    PLUGIN.get(|| {
+        #[cfg(target_os = "android")]
+        return BackButtonHandle::new(BACK_BUTTON_PLUGIN_CLASS);
+
+        #[cfg(target_os = "ios")]
+        {
+            BackButtonPlugin::new()
+                .map_err(|error| format!("Failed to create BackButtonPlugin: {error:?}"))
+        }
+    })
 }
 
-#[cfg(any(target_arch = "wasm32", desktop))]
-/// An inert back-button facade for targets without a native back gesture.
-pub struct BackButton {
-    intercepting: bool,
-}
+/// Whether Back is taken, as last asked for. Off until asked: see
+/// [`BackButton`].
+static INTERCEPTING: AtomicBool = AtomicBool::new(false);
 
-#[cfg(target_os = "android")]
 impl BackButton {
-    /// Create an unprepared, non-intercepting system-back plugin.
+    /// A handle on the process-wide system-back plugin, unprepared and not
+    /// intercepting until asked.
     ///
     /// Most apps obtain this through [`crate::NativePluginsProvider`]. The
     /// public constructor also lets integration crates own the plugin when an
     /// app does not otherwise need a native-plugin provider.
-    pub fn new() -> Self {
-        Self {
-            plugin: None,
-            intercepting: false,
-        }
+    pub const fn new() -> Self {
+        Self
     }
 
-    fn get_plugin(&mut self) -> Result<&crate::android_bridge::AndroidPlugin, String> {
-        if self.plugin.is_none() {
-            self.plugin = Some(crate::android_bridge::AndroidPlugin::new(
-                BACK_BUTTON_PLUGIN_CLASS,
-            )?);
-        }
-        Ok(self.plugin.as_ref().unwrap())
-    }
-
-    /// Initializes the Android bridge without enabling interception.
-    pub fn prepare(&mut self) -> Result<(), String> {
-        self.get_plugin()?;
+    /// Initializes the native bridge without enabling interception. A no-op
+    /// where nothing raises the event.
+    pub fn prepare(&self) -> Result<(), String> {
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        plugin()?;
         Ok(())
     }
 
     /// Whether the system back press is taken by the app.
     ///
-    /// Call with `false` wherever back should leave the app, so the press keeps
-    /// its usual meaning at the root of the navigation stack.
-    pub fn set_intercepting(&mut self, intercepting: bool) -> Result<(), String> {
-        if self.intercepting == intercepting {
-            return Ok(());
+    /// - **Android**: call with `false` wherever back should leave the app, so
+    ///   the press keeps its usual meaning at the root of the navigation stack.
+    /// - **iOS**: call with `false` wherever back should mean nothing, so an
+    ///   edge swipe at the root keeps its usual inert behavior rather than
+    ///   being consumed by a recognizer with nowhere to go.
+    /// - **Web and desktop**: recorded but inert: the browser owns back on the
+    ///   web, and desktop has no system back gesture to take. In a hosted page
+    ///   the host's Back plugin takes it, and sends Back into the page as on
+    ///   Android. Only a change is sent: route hooks call this after every
+    ///   render.
+    pub fn set_intercepting(&self, intercepting: bool) -> Result<(), String> {
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        {
+            if INTERCEPTING.load(Ordering::SeqCst) == intercepting {
+                return Ok(());
+            }
+            // Kept on Android, so a recreated Activity gets its own callback
+            // in the same state: the old one went with the old Activity.
+            #[cfg(target_os = "android")]
+            plugin()?
+                .keep_unit_bool("setInterceptingFromRust", intercepting)
+                .map_err(|error| format!("Failed to update Back interception: {error}"))?;
+            #[cfg(target_os = "ios")]
+            setInterceptingFromRust(plugin()?, intercepting)?;
+            INTERCEPTING.store(intercepting, Ordering::SeqCst);
+            Ok(())
         }
-        // Kept, so a recreated Activity gets its own callback in the same
-        // state: the old one went with the old Activity.
-        self.get_plugin()?
-            .keep_unit_bool("setInterceptingFromRust", intercepting)
-            .map_err(|error| format!("Failed to update Back interception: {error}"))?;
-        self.intercepting = intercepting;
-        Ok(())
+
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        {
+            INTERCEPTING.store(intercepting, Ordering::SeqCst);
+            #[cfg(all(feature = "hosted-page", target_arch = "wasm32"))]
+            {
+                use std::sync::atomic::AtomicU8;
+                // 0 off, 1 on, anything else not sent yet. One page, one Back.
+                static SENT: AtomicU8 = AtomicU8::new(u8::MAX);
+                if SENT.swap(u8::from(intercepting), Ordering::Relaxed) != u8::from(intercepting) {
+                    crate::forward_to_host!("back_button", "set_intercepting", { "intercepting": intercepting });
+                }
+            }
+            #[allow(unreachable_code, reason = "A hosted page has already returned.")]
+            Ok(())
+        }
     }
 
-    /// Pass one intercepted press to the next Android Back handler.
+    /// Pass one intercepted press back to the platform.
     ///
-    /// Integration crates use this as a race-safe fallback when a callback was
-    /// enabled for transient UI but neither that UI nor router history handles
-    /// the press. The native callback is disabled only for the redispatch, so
-    /// it cannot recursively receive its own event.
-    pub fn fall_through(&mut self) -> Result<(), String> {
-        self.get_plugin()?
+    /// - **Android**: hands the press to the next Back handler. Integration
+    ///   crates use this as a race-safe fallback when a callback was enabled
+    ///   for transient UI but neither that UI nor router history handles the
+    ///   press. The native callback is disabled only for the redispatch, so it
+    ///   cannot recursively receive its own event.
+    /// - **iOS**: there is no such default — an edge swipe with nowhere to go
+    ///   is inert, and an app may not exit itself — so the gesture is dropped.
+    ///   The call stays available so integration crates need no cfg of their
+    ///   own.
+    /// - **Web and desktop**: a no-op, except in a hosted page, where the host
+    ///   lets the press through.
+    pub fn fall_through(&self) -> Result<(), String> {
+        #[cfg(target_os = "android")]
+        return plugin()?
             .call_unit("fallThroughFromRust")
-            .map_err(|error| format!("Failed to pass Back to Android: {error}"))
+            .map_err(|error| format!("Failed to pass Back to Android: {error}"));
+
+        #[cfg(target_os = "ios")]
+        {
+            fallThroughFromRust(plugin()?)?;
+            Ok(())
+        }
+
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        {
+            crate::forward_to_host!("back_button", "fall_through", {});
+            #[allow(unreachable_code, reason = "A hosted page has already returned.")]
+            Ok(())
+        }
     }
 
     /// Returns whether system-back interception is enabled.
     pub fn is_intercepting(&self) -> bool {
-        self.intercepting
-    }
-}
-
-#[cfg(target_os = "ios")]
-impl BackButton {
-    /// Create an unprepared, non-intercepting system-back plugin.
-    ///
-    /// Most apps obtain this through [`crate::NativePluginsProvider`]. The
-    /// public constructor also lets integration crates own the plugin when an
-    /// app does not otherwise need a native-plugin provider.
-    pub fn new() -> Self {
-        Self {
-            plugin: None,
-            intercepting: false,
-        }
-    }
-
-    fn get_plugin(&mut self) -> Result<&BackButtonPlugin, String> {
-        if self.plugin.is_none() {
-            self.plugin = Some(
-                BackButtonPlugin::new()
-                    .map_err(|error| format!("Failed to create BackButtonPlugin: {error:?}"))?,
-            );
-        }
-        Ok(self.plugin.as_ref().unwrap())
-    }
-
-    /// Initializes the iOS gesture bridge without enabling interception.
-    pub fn prepare(&mut self) -> Result<(), String> {
-        self.get_plugin()?;
-        Ok(())
-    }
-
-    /// Whether the left-edge back swipe is taken by the app.
-    ///
-    /// Call with `false` wherever back should mean nothing, so an edge swipe at
-    /// the root of the navigation stack keeps its usual inert behavior rather
-    /// than being consumed by a recognizer with nowhere to go.
-    pub fn set_intercepting(&mut self, intercepting: bool) -> Result<(), String> {
-        if self.intercepting == intercepting {
-            return Ok(());
-        }
-        let plugin = self.get_plugin()?;
-        setInterceptingFromRust(plugin, intercepting)?;
-        self.intercepting = intercepting;
-        Ok(())
-    }
-
-    /// Pass one intercepted gesture back to the platform.
-    ///
-    /// Android's counterpart hands the press to the next Back handler, which
-    /// closes the app. iOS has no such default — an edge swipe with nowhere to
-    /// go is inert, and an app may not exit itself — so the gesture is dropped.
-    /// The call stays available so integration crates need no cfg of their own.
-    pub fn fall_through(&mut self) -> Result<(), String> {
-        let plugin = self.get_plugin()?;
-        fallThroughFromRust(plugin)?;
-        Ok(())
-    }
-
-    /// Returns whether left-edge swipe interception is enabled.
-    pub fn is_intercepting(&self) -> bool {
-        self.intercepting
-    }
-}
-
-#[cfg(any(target_arch = "wasm32", desktop))]
-impl BackButton {
-    /// Create the inert system-back facade used where nothing raises the event.
-    pub fn new() -> Self {
-        Self {
-            intercepting: false,
-        }
-    }
-
-    /// No-op preparation for targets without a native back gesture.
-    pub fn prepare(&mut self) -> Result<(), String> {
-        Ok(())
-    }
-
-    /// Recorded but inert: the browser owns back on the web, and desktop has no
-    /// system back gesture to take.
-    ///
-    /// In a hosted page the host's Back plugin takes it, and sends Back into
-    /// the page as on Android. Only a change is sent: route hooks call this
-    /// after every render.
-    pub fn set_intercepting(&mut self, intercepting: bool) -> Result<(), String> {
-        self.intercepting = intercepting;
-        #[cfg(all(feature = "hosted-page", target_arch = "wasm32"))]
-        {
-            use std::sync::atomic::{AtomicU8, Ordering};
-            // 0 off, 1 on, anything else not sent yet. One page, one Back.
-            static SENT: AtomicU8 = AtomicU8::new(u8::MAX);
-            if SENT.swap(u8::from(intercepting), Ordering::Relaxed) != u8::from(intercepting) {
-                crate::forward_to_host!("back_button", "set_intercepting", { "intercepting": intercepting });
-            }
-        }
-        #[allow(unreachable_code, reason = "A hosted page has already returned.")]
-        Ok(())
-    }
-
-    /// No-op counterpart to Android's one-press fallthrough, except in a
-    /// hosted page, where the host lets the press through.
-    pub fn fall_through(&mut self) -> Result<(), String> {
-        crate::forward_to_host!("back_button", "fall_through", {});
-        #[allow(unreachable_code, reason = "A hosted page has already returned.")]
-        Ok(())
-    }
-
-    /// Returns the requested interception state.
-    pub fn is_intercepting(&self) -> bool {
-        self.intercepting
-    }
-}
-
-#[cfg(any(
-    target_arch = "wasm32",
-    target_os = "android",
-    target_os = "ios",
-    desktop
-))]
-impl Default for BackButton {
-    fn default() -> Self {
-        Self::new()
+        INTERCEPTING.load(Ordering::SeqCst)
     }
 }

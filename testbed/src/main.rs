@@ -66,15 +66,17 @@ fn Harness() -> Element {
     use_context_provider(|| reporter);
 
     // The automatic half of the run: everything that either succeeds or fails
-    // on its own, with nobody waiting to tap anything.
-    use_effect(move || {
-        let mut plugins = plugins;
+    // on its own, with nobody waiting to tap anything. A task rather than an
+    // effect because some checks now answer asynchronously, and `run ready`
+    // must come after the last of them.
+    use_future(move || async move {
+        reporter.milestone("start", "self-test beginning");
 
         // Storage is the one plugin provable end to end without a store
         // account, a fix, or a tap: write, read back, list, delete, and
         // complain if any step disagrees.
+        let storage = plugins.storage;
         let round_trip = (|| -> Result<String, String> {
-            let mut storage = plugins.storage.write();
             storage.prepare()?;
             // A second launch also checks that the previous successful native
             // deletion survived process death, before writing the probe again.
@@ -100,26 +102,23 @@ fn Harness() -> Element {
         })();
         reporter.result("storage", round_trip);
 
-        reporter.result("deep-links", plugins.deep_links.write().prepare());
+        reporter.result("deep-links", plugins.deep_links.prepare());
         reporter.result(
             "geolocation.permissions",
-            plugins.geolocation.write().check_permissions(),
+            plugins.geolocation.check_permissions(),
         );
         reporter.result(
             "camera-microphone.permissions",
-            plugins.camera_microphone.write().check_permissions(),
+            plugins.camera_microphone.check_permissions(),
         );
-        reporter.result("media", plugins.media.write().prepare());
-        reporter.result(
-            "in-app-purchases",
-            plugins.in_app_purchases.write().prepare(),
-        );
-        reporter.result("back-button", plugins.back_button.write().prepare());
+        reporter.result("media", plugins.media.prepare());
+        reporter.result("in-app-purchases", plugins.in_app_purchases.prepare());
+        reporter.result("back-button", plugins.back_button.prepare());
         reporter.result(
             "notifications.permissions",
-            plugins.notifications.write().check_permissions(),
+            plugins.notifications.check_permissions().await,
         );
-        let running = plugins.updater.write().current_version();
+        let running = plugins.updater.current_version();
         reporter.result(
             "updater",
             running
@@ -127,29 +126,21 @@ fn Harness() -> Element {
                 .ok_or_else(|| "configure failed".to_string()),
         );
 
-        // These three used to go through manganis-generated Android calls,
-        // whose FindClass fails specifically from this Dioxus effect thread.
-        // Keep an automatic call here so that regression is exercised on a
-        // device rather than hidden by the manual buttons' main-thread calls.
-        reporter.result(
-            "auth.effect",
-            plugins
-                .auth
-                .write()
-                .poll_auth_result()
-                .map(|_| "constructed and polled from an effect"),
-        );
+        // These used to go through manganis-generated Android calls, whose
+        // FindClass fails specifically from the Dioxus runtime thread this task
+        // runs on. Keep an automatic call here so that regression is exercised
+        // on a device rather than hidden by the manual buttons' calls.
         reporter.result(
             "clipboard.effect",
             plugins
                 .clipboard
-                .write()
-                .copy_to_clipboard("g3-testbed-effect-clipboard".to_string()),
+                .copy_to_clipboard("g3-testbed-effect-clipboard".to_string())
+                .await,
         );
-        reporter.result(
-            "external-url.effect",
-            plugins.external_url.write().prepare(),
-        );
+        reporter.result("external-url.effect", plugins.external_url.prepare());
+        reporter.result("auth.effect", plugins.auth.prepare());
+
+        reporter.milestone("ready", "self-test done, listening for async results");
     });
 
     // The back event only exists inside the page, so the page has to be the
@@ -167,106 +158,93 @@ fn Harness() -> Element {
         }
     });
 
-    // Anything that resolves later: a deep link arriving, a fix landing, a
-    // purchase settling.
+    // Anything that arrives later, one listener per stream. Each waits for the
+    // plugin to say something happened; nothing here polls. A stream that
+    // fails stops, with the failure on screen: an error that comes back at
+    // once would come back again at once, and the loop would spin.
     use_future(move || async move {
-        let mut plugins = plugins;
-        // The updater reports a state, not events, so only a change is news.
-        let mut last_updater_state = UpdaterState::Idle;
+        let deep_links = plugins.deep_links;
         loop {
-            if let Ok(Some(url)) = plugins.deep_links.write().take_link() {
-                reporter.record("deep-links.received", Status::Pass, url);
-            }
-            match plugins.geolocation.write().poll_position() {
-                Ok(Some(position)) => reporter.record(
-                    "geolocation.position",
-                    Status::Pass,
-                    format!(
-                        "{:.5}, {:.5}  ±{:.0}m",
-                        position.coords.latitude,
-                        position.coords.longitude,
-                        position.coords.accuracy
-                    ),
-                ),
-                Err(error) => reporter.record("geolocation.position", Status::Fail, error),
-                Ok(None) => {}
-            }
-            match plugins.in_app_purchases.write().poll_products() {
-                Ok(Some(products)) => reporter.record(
-                    "in-app-purchases.products",
-                    Status::Pass,
-                    if products.is_empty() {
-                        "store returned no matching products".to_string()
-                    } else {
-                        products
-                            .iter()
-                            .map(|product| format!("{} {}", product.id, product.display_price))
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    },
-                ),
-                Err(error) => reporter.record("in-app-purchases.products", Status::Fail, error),
-                Ok(None) => {}
-            }
-            match plugins
-                .in_app_purchases
-                .write()
-                .poll_attributed_entitlements()
-            {
-                Ok(Some(owned)) => reporter.record(
-                    "in-app-purchases.entitlements",
-                    Status::Pass,
-                    if owned.is_empty() {
-                        "store reached, nothing owned".to_string()
-                    } else {
-                        owned
-                            .iter()
-                            .map(|item| item.entitlement.product_id.clone())
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    },
-                ),
-                Err(error) => reporter.record("in-app-purchases.entitlements", Status::Fail, error),
-                Ok(None) => {}
-            }
-            while let Ok(Some(event)) = plugins.notifications.write().take_event() {
-                let detail = match event {
-                    NotificationEvent::Received { notification } => {
-                        format!("delivered in foreground: {}", notification.title)
-                    }
-                    NotificationEvent::Action {
-                        action_id,
-                        input,
-                        notification,
-                    } => format!("{action_id} on {} {input:?}", notification.title),
-                };
-                reporter.record("notifications.event", Status::Pass, detail);
-            }
-            while let Ok(Some(event)) = plugins.push_notifications.write().take_event() {
-                match event {
-                    PushEvent::Token(token) => reporter.record(
-                        "push.token",
-                        Status::Pass,
-                        format!("{:?} {}", token.service, token.token),
-                    ),
-                    PushEvent::RegistrationFailed(error) => {
-                        reporter.record("push.token", Status::Fail, error)
-                    }
-                    other => reporter.record("push.event", Status::Pass, format!("{other:?}")),
+            match deep_links.next_link().await {
+                Ok(url) => reporter.record("deep-links.received", Status::Pass, url),
+                Err(error) => {
+                    reporter.record("deep-links.received", Status::Fail, error);
+                    break;
                 }
             }
-            let updater_state = plugins.updater.write().state();
-            if updater_state != last_updater_state {
-                match &updater_state {
-                    UpdaterState::Checking | UpdaterState::Idle => {}
-                    UpdaterState::Failed(error) => {
-                        reporter.record("updater.check", Status::Fail, error)
-                    }
-                    state => reporter.record("updater.check", Status::Pass, format!("{state:?}")),
+        }
+    });
+
+    use_future(move || async move {
+        let notifications = plugins.notifications;
+        loop {
+            let detail = match notifications.next_event().await {
+                Ok(NotificationEvent::Received { notification }) => {
+                    format!("delivered in foreground: {}", notification.title)
                 }
-                last_updater_state = updater_state;
+                Ok(NotificationEvent::Action {
+                    action_id,
+                    input,
+                    notification,
+                }) => format!("{action_id} on {} {input:?}", notification.title),
+                Err(error) => {
+                    reporter.record("notifications.event", Status::Fail, error);
+                    break;
+                }
+            };
+            reporter.record("notifications.event", Status::Pass, detail);
+        }
+    });
+
+    use_future(move || async move {
+        let push_notifications = plugins.push_notifications;
+        loop {
+            match push_notifications.next_event().await {
+                Ok(PushEvent::Token(token)) => reporter.record(
+                    "push.token",
+                    Status::Pass,
+                    format!("{:?} {}", token.service, token.token),
+                ),
+                Ok(PushEvent::RegistrationFailed(error)) => {
+                    reporter.record("push.token", Status::Fail, error)
+                }
+                Ok(other) => reporter.record("push.event", Status::Pass, format!("{other:?}")),
+                Err(error) => {
+                    reporter.record("push.event", Status::Fail, error);
+                    break;
+                }
             }
-            sleep_ms(400).await;
+        }
+    });
+
+    // Ownership changes the app did not ask for: a renewal, a pending purchase
+    // approved, a purchase that finished while the app was closed. An error
+    // here is a background refresh that failed, and the stream carries on
+    // after it.
+    use_future(move || async move {
+        let in_app_purchases = plugins.in_app_purchases;
+        loop {
+            let owned = in_app_purchases.next_entitlements().await.map(|owned| {
+                cards::describe_owned(owned.iter().map(|item| item.product_id.as_str()))
+            });
+            reporter.text("in-app-purchases.entitlements", owned);
+        }
+    });
+
+    // The updater reports a state, not events, so only a change is news.
+    use_future(move || async move {
+        let updater = plugins.updater;
+        let mut seen = UpdaterState::Idle;
+        loop {
+            let state = updater.state_changed(&seen).await;
+            match &state {
+                UpdaterState::Checking | UpdaterState::Idle => {}
+                UpdaterState::Failed(error) => {
+                    reporter.record("updater.check", Status::Fail, error)
+                }
+                state => reporter.record("updater.check", Status::Pass, format!("{state:?}")),
+            }
+            seen = state;
         }
     });
 
@@ -303,13 +281,4 @@ fn Harness() -> Element {
             }
         }
     }
-}
-
-/// Small sleep, borrowed from the page rather than a timer crate.
-///
-/// The app is inside a WebView on every target it builds for, so the one timer
-/// guaranteed to be there is the browser's.
-async fn sleep_ms(millis: u32) {
-    let mut timer = document::eval(&format!("setTimeout(() => dioxus.send('tick'), {millis});"));
-    let _ = timer.recv::<String>().await;
 }

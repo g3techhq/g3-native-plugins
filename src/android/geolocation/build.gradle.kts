@@ -39,9 +39,10 @@ tasks.withType<AbstractArchiveTask>().configureEach {
 }
 
 dependencies {
-    // Deliberately none. LocationManager and the Activity permission calls
-    // are framework APIs from API 23, and the host already sets minSdk 24, so
-    // this plugin needs neither androidx nor Google Play Services. The fused
-    // provider would give better fixes for less battery, but it would force
-    // play-services-location on every consumer of this crate.
+    // ComponentActivity's result registry, the one way a library hears the
+    // answer to a permission request. compileOnly: the host activity already
+    // brings androidx.activity. Nothing else: LocationManager is framework
+    // API, and the fused provider would force play-services-location on
+    // every consumer of this crate.
+    compileOnly("androidx.activity:activity-ktx:1.9.0")
 }

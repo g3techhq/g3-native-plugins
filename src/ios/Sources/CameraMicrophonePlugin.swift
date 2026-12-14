@@ -16,12 +16,21 @@ import UIKit
  * mid-stream, and opening the Settings page — the only way back on iOS, which
  * shows its prompt exactly once per install and silently refuses after that.
  *
+ * A request tells Rust when the user has answered (`RustNotify`, see the
+ * crate's `docs/callbacks.md`), and Rust reads the state afresh then.
+ *
  * The usage strings themselves are written by the Dioxus CLI from
  * `[permissions]` in `Dioxus.toml`. Without them iOS does not prompt, it
  * terminates the app.
  */
 @objc(CameraMicrophonePlugin)
 public class CameraMicrophonePlugin: NSObject {
+
+    /// Rust hands over the function `RustNotify` calls when an answer is in.
+    @objc
+    public func setNotifyFromRust(_ address: UInt64) {
+        RustNotify.set(address)
+    }
 
     private static func state(for media: AVMediaType) -> String {
         switch AVCaptureDevice.authorizationStatus(for: media) {
@@ -51,16 +60,17 @@ public class CameraMicrophonePlugin: NSObject {
     @objc
     public func requestCameraFromRust() {
         // iOS shows this once per install and does nothing on later calls, so
-        // the Rust side treats a refusal as final and points at Settings.
-        AVCaptureDevice.requestAccess(for: .video) { granted in
-            NSLog("[CameraMicrophonePlugin] camera access granted: \(granted)")
+        // the Rust side treats a refusal as final and points at Settings. The
+        // completion runs once the status is settled, so Rust reads the answer.
+        AVCaptureDevice.requestAccess(for: .video) { _ in
+            RustNotify.send("camera_microphone", "permissions")
         }
     }
 
     @objc
     public func requestMicrophoneFromRust() {
-        AVCaptureDevice.requestAccess(for: .audio) { granted in
-            NSLog("[CameraMicrophonePlugin] microphone access granted: \(granted)")
+        AVCaptureDevice.requestAccess(for: .audio) { _ in
+            RustNotify.send("camera_microphone", "permissions")
         }
     }
 

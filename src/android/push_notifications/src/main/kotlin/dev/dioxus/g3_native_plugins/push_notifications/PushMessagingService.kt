@@ -16,17 +16,49 @@ internal object PushStore {
     private const val LIMIT = 50
 
     /**
+     * The answer to the register() in flight: `{"token": …}` or `{"error": …}`.
+     * In memory, unlike the queue: only a process running the plugin
+     * registers, and it waits for this answer itself.
+     */
+    private var registration: String? = null
+
+    /**
      * Persisted rather than held in memory: FCM starts the app's process just
      * to run [PushMessagingService], and a message delivered to a process that
-     * is gone before the app opens would otherwise be lost with it.
+     * is gone before the app opens would otherwise be lost with it. Rust is
+     * told after the store, which does nothing in a process without it.
      */
-    @Synchronized
     fun push(context: Context, event: JSONObject) {
+        store(context, event)
+        PushNotificationsPlugin.notify("event")
+    }
+
+    @Synchronized
+    private fun store(context: Context, event: JSONObject) {
         val preferences = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
         val queue = JSONArray(preferences.getString(EVENTS, "[]"))
         queue.put(event)
         while (queue.length() > LIMIT) queue.remove(0)
         preferences.edit().putString(EVENTS, queue.toString()).commit()
+    }
+
+    /** Before a registration starts, so an earlier answer is not taken for its. */
+    @Synchronized
+    fun startRegistration() {
+        registration = null
+    }
+
+    /** Store the registration's answer, success or failure, and tell Rust. */
+    fun finishRegistration(answer: JSONObject) {
+        synchronized(this) { registration = answer.toString() }
+        PushNotificationsPlugin.notify("token")
+    }
+
+    @Synchronized
+    fun takeRegistration(): String? {
+        val taken = registration
+        registration = null
+        return taken
     }
 
     @Synchronized

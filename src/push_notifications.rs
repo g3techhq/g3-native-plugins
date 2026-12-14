@@ -27,9 +27,13 @@ type PushNotificationsHandle = PushNotificationsPlugin;
 unsafe extern "Swift" {
     pub type PushNotificationsPlugin;
 
+    pub fn setNotifyFromRust(this: &PushNotificationsPlugin, address: u64);
+
     pub fn prepareFromRust(this: &PushNotificationsPlugin);
 
     pub fn registerFromRust(this: &PushNotificationsPlugin, configJson: String) -> Option<String>;
+
+    pub fn takeRegistrationFromRust(this: &PushNotificationsPlugin) -> Option<String>;
 
     pub fn unregisterFromRust(this: &PushNotificationsPlugin) -> Option<String>;
 
@@ -158,18 +162,29 @@ impl WireEvent {
 ///     dioxus::launch(App);
 /// }
 ///
-/// let mut plugins = use_context::<NativePlugins>();
-/// plugins.notifications.write().request_permissions()?;
-/// plugins.push_notifications.write().register(Some(&FIREBASE_OPTIONS))?;
-///
-/// while let Ok(Some(event)) = plugins.push_notifications.write().take_event() {
-///     match event {
-///         PushEvent::Token(token) => { /* send token.token to the server */ }
-///         PushEvent::Opened { data, .. } => { /* route on data */ }
-///         _ => {}
+/// let plugins = use_context::<NativePlugins>();
+/// let (notifications, push) = (plugins.notifications, plugins.push_notifications);
+/// spawn(async move {
+///     notifications.request_permissions().await?;
+///     let token = push.register(Some(&FIREBASE_OPTIONS)).await?;
+///     // Send token.token to the server.
+///     while let Ok(event) = push.next_event().await {
+///         match event {
+///             PushEvent::Token(token) => { /* it changed: send it again */ }
+///             PushEvent::Opened { data, .. } => { /* route on data */ }
+///             _ => {}
+///         }
 ///     }
-/// }
+///     Ok::<_, String>(())
+/// });
 /// ```
+///
+/// [`register`](PushNotifications::register) resolves with the token once
+/// APNs or FCM hands one over, or with the platform's refusal. Later token
+/// changes and the pushes themselves are queued natively, since a push can
+/// start the app before Rust runs, and the native side tells Rust when one is
+/// stored (`docs/callbacks.md`): [`next_event`](PushNotifications::next_event)
+/// answers at once while events wait, and wakes for the next one otherwise.
 ///
 /// A push can only be *seen* with the notification permission, which is
 /// [`crate::Notifications`]'s to ask for — that is why this feature turns that
@@ -180,8 +195,8 @@ impl WireEvent {
 /// - **iOS** needs the Push Notifications capability — an `aps-environment`
 ///   entitlement in the app's provisioning profile — and, for data-only
 ///   pushes, the `remote-notification` background mode. Without the
-///   entitlement registration fails, which arrives as
-///   [`PushEvent::RegistrationFailed`].
+///   entitlement registration fails, which `register` returns (and the queue
+///   reports as [`PushEvent::RegistrationFailed`]).
 /// - **Android** needs a Firebase project with this app registered in it.
 ///   Pass its [`FirebaseOptions`] to [`register`](PushNotifications::register).
 ///
@@ -189,15 +204,9 @@ impl WireEvent {
 /// A server that sends through FCM for both platforms can still address the
 /// APNs token through FCM's APNs support, or send to APNs itself.
 ///
-/// The web and desktop builds are inert, so callers need no cfg of their own.
-#[cfg(any(target_os = "android", target_os = "ios"))]
-pub struct PushNotifications {
-    plugin: Option<PushNotificationsHandle>,
-}
-
-/// The inert push facade: see the native [`PushNotifications`] for the
-/// contract.
-#[cfg(any(target_arch = "wasm32", desktop))]
+/// The web and desktop builds are inert, so callers need no cfg of their own:
+/// there is no token, and `register` and `next_event` fail at once saying so.
+#[derive(Debug, Clone, Copy, Default)]
 pub struct PushNotifications;
 
 #[cfg(target_os = "android")]
@@ -205,6 +214,28 @@ const SERVICE: PushService = PushService::Fcm;
 
 #[cfg(target_os = "ios")]
 const SERVICE: PushService = PushService::Apns;
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+const UNAVAILABLE: &str = "Push notifications are not available here";
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+static PLUGIN: crate::native::Shared<PushNotificationsHandle> = crate::native::Shared::new();
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+fn plugin() -> Result<&'static PushNotificationsHandle, String> {
+    PLUGIN.get(|| {
+        #[cfg(target_os = "android")]
+        return PushNotificationsHandle::new(PUSH_NOTIFICATIONS_CLASS);
+
+        #[cfg(target_os = "ios")]
+        {
+            let created = PushNotificationsPlugin::new()
+                .map_err(|error| format!("Failed to create PushNotificationsPlugin: {error:?}"))?;
+            setNotifyFromRust(&created, crate::notify::swift_address())?;
+            Ok(created)
+        }
+    })
+}
 
 #[cfg(any(target_os = "android", target_os = "ios"))]
 fn check(reported: Option<String>) -> Result<(), String> {
@@ -220,146 +251,157 @@ fn check(reported: Option<String>) -> Result<(), String> {
     }
 }
 
+/// The answer to the registration in flight, once: `Ok(None)` until there is
+/// one, then the token or the platform's refusal.
 #[cfg(any(target_os = "android", target_os = "ios"))]
+fn take_registration(
+    plugin: &PushNotificationsHandle,
+) -> Result<Option<Result<PushToken, String>>, String> {
+    #[cfg(target_os = "android")]
+    let taken = plugin.call_string("takeRegistrationFromRust")?;
+    #[cfg(target_os = "ios")]
+    let taken = takeRegistrationFromRust(plugin)?;
+    let Some(json) = taken else {
+        return Ok(None);
+    };
+    let value: serde_json::Value = serde_json::from_str(&json)
+        .map_err(|error| format!("Failed to read the push registration: {error}"))?;
+    if let Some(error) = value.get("error").and_then(|error| error.as_str()) {
+        return Ok(Some(Err(error.to_string())));
+    }
+    let token = value
+        .get("token")
+        .and_then(|token| token.as_str())
+        .ok_or("The push registration carried no token")?;
+    Ok(Some(Ok(PushToken {
+        service: SERVICE,
+        token: token.to_string(),
+    })))
+}
+
+/// The oldest queued event, if any.
+#[cfg(any(target_os = "android", target_os = "ios"))]
+fn take_event(plugin: &PushNotificationsHandle) -> Result<Option<PushEvent>, String> {
+    #[cfg(target_os = "android")]
+    let reported = plugin.call_string("takeEventFromRust")?;
+    #[cfg(target_os = "ios")]
+    let reported = takeEventFromRust(plugin)?;
+    let Some(raw) = reported else {
+        return Ok(None);
+    };
+    let wire: WireEvent = serde_json::from_str(&raw)
+        .map_err(|error| format!("Failed to read a push event: {error}"))?;
+    Ok(Some(wire.into_event(SERVICE)))
+}
+
 impl PushNotifications {
-    /// Create the facade without touching the platform.
+    /// A handle on the process-wide plugin, which is made on first use.
     ///
     /// Public so an app can [`prepare`](PushNotifications::prepare) in `main`.
-    /// Events are queued natively and shared across instances.
-    pub fn new() -> Self {
-        Self { plugin: None }
-    }
-
-    fn get_plugin(&mut self) -> Result<&PushNotificationsHandle, String> {
-        if self.plugin.is_none() {
-            #[cfg(target_os = "android")]
-            let created = PushNotificationsHandle::new(PUSH_NOTIFICATIONS_CLASS)?;
-
-            #[cfg(target_os = "ios")]
-            let created = PushNotificationsPlugin::new()
-                .map_err(|error| format!("Failed to create PushNotificationsPlugin: {error:?}"))?;
-            self.plugin = Some(created);
-        }
-        Ok(self.plugin.as_ref().unwrap())
+    /// Events are queued natively and shared by every handle.
+    pub const fn new() -> Self {
+        Self
     }
 
     /// Start listening for taps on pushes and, on iOS, for the token. Call it
     /// in `main`: a push that launched the app is delivered during launch.
-    pub fn prepare(&mut self) -> Result<(), String> {
-        let plugin = self.get_plugin()?;
-
-        #[cfg(target_os = "android")]
-        plugin.keep_unit("prepareFromRust")?;
-
-        #[cfg(target_os = "ios")]
-        prepareFromRust(plugin)?;
+    pub fn prepare(&self) -> Result<(), String> {
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        {
+            let plugin = plugin()?;
+            #[cfg(target_os = "android")]
+            plugin.keep_unit("prepareFromRust")?;
+            #[cfg(target_os = "ios")]
+            prepareFromRust(plugin)?;
+        }
         Ok(())
     }
 
-    /// Register with APNs or FCM. Returns at once; the token arrives as a
-    /// [`PushEvent::Token`] and from [`token`](PushNotifications::token).
+    /// Register with APNs or FCM, and return this install's token once the
+    /// platform hands it over, or the platform's refusal. The token is also
+    /// kept for [`token`](PushNotifications::token), and when it is new or
+    /// changed it is queued as a [`PushEvent::Token`] too.
     ///
     /// `firebase` is required on Android unless the app bundles its own
     /// Firebase configuration, and ignored on iOS.
-    pub fn register(&mut self, firebase: Option<&FirebaseOptions>) -> Result<(), String> {
-        let config = serde_json::json!({ "firebase": firebase }).to_string();
-        let plugin = self.get_plugin()?;
+    pub async fn register(&self, firebase: Option<&FirebaseOptions>) -> Result<PushToken, String> {
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        {
+            let _ = firebase;
+            Err(UNAVAILABLE.to_string())
+        }
 
-        #[cfg(target_os = "android")]
-        return check(plugin.call_string_str("registerFromRust", &config)?);
-
-        #[cfg(target_os = "ios")]
-        return check(registerFromRust(plugin, config)?);
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        {
+            let config = serde_json::json!({ "firebase": firebase }).to_string();
+            let plugin = plugin()?;
+            crate::notify::request(
+                "push_notifications",
+                "token",
+                || {
+                    #[cfg(target_os = "android")]
+                    let reported = plugin.call_string_str("registerFromRust", &config)?;
+                    #[cfg(target_os = "ios")]
+                    let reported = registerFromRust(plugin, config.clone())?;
+                    check(reported)
+                },
+                || take_registration(plugin),
+            )
+            .await?
+        }
     }
 
     /// Stop receiving pushes: the token is invalidated, and a later
     /// [`register`](PushNotifications::register) gets a new one.
-    pub fn unregister(&mut self) -> Result<(), String> {
-        let plugin = self.get_plugin()?;
+    pub fn unregister(&self) -> Result<(), String> {
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        return Ok(());
 
-        #[cfg(target_os = "android")]
-        return check(plugin.call_string("unregisterFromRust")?);
-
-        #[cfg(target_os = "ios")]
-        return check(unregisterFromRust(plugin)?);
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        {
+            let plugin = plugin()?;
+            #[cfg(target_os = "android")]
+            let reported = plugin.call_string("unregisterFromRust")?;
+            #[cfg(target_os = "ios")]
+            let reported = unregisterFromRust(plugin)?;
+            check(reported)
+        }
     }
 
-    /// The last token this install received, if any.
-    pub fn token(&mut self) -> Result<Option<PushToken>, String> {
-        let plugin = self.get_plugin()?;
+    /// The last token this install received, if any. Answers at once from
+    /// what is stored; [`register`](PushNotifications::register) asks for one.
+    pub fn token(&self) -> Result<Option<PushToken>, String> {
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        return Ok(None);
 
-        #[cfg(target_os = "android")]
-        let token = plugin.call_string("tokenFromRust")?;
-
-        #[cfg(target_os = "ios")]
-        let token = tokenFromRust(plugin)?;
-        Ok(token.map(|token| PushToken {
-            service: SERVICE,
-            token,
-        }))
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        {
+            let plugin = plugin()?;
+            #[cfg(target_os = "android")]
+            let token = plugin.call_string("tokenFromRust")?;
+            #[cfg(target_os = "ios")]
+            let token = tokenFromRust(plugin)?;
+            Ok(token.map(|token| PushToken {
+                service: SERVICE,
+                token,
+            }))
+        }
     }
 
-    /// The oldest event not yet handled, or `None` when none are waiting.
-    /// Drain in a loop until it returns `None`.
-    pub fn take_event(&mut self) -> Result<Option<PushEvent>, String> {
-        let plugin = self.get_plugin()?;
+    /// The next token change, push or tap: at once while events are queued,
+    /// oldest first, otherwise when the next one arrives. Call it in a loop to
+    /// handle them all.
+    pub async fn next_event(&self) -> Result<PushEvent, String> {
+        // Nothing ever arrives here: a stream with nothing in it, which a
+        // loop around it waits on rather than spins.
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        return std::future::pending().await;
 
-        #[cfg(target_os = "android")]
-        let reported = plugin.call_string("takeEventFromRust")?;
-
-        #[cfg(target_os = "ios")]
-        let reported = takeEventFromRust(plugin)?;
-        let Some(raw) = reported else {
-            return Ok(None);
-        };
-        let wire: WireEvent = serde_json::from_str(&raw)
-            .map_err(|error| format!("Failed to read a push event: {error}"))?;
-        Ok(Some(wire.into_event(SERVICE)))
-    }
-}
-
-#[cfg(any(target_arch = "wasm32", desktop))]
-impl PushNotifications {
-    /// Create the inert facade.
-    pub fn new() -> Self {
-        Self
-    }
-
-    /// No-op.
-    pub fn prepare(&mut self) -> Result<(), String> {
-        Ok(())
-    }
-
-    /// No-op: no token will arrive.
-    pub fn register(&mut self, _firebase: Option<&FirebaseOptions>) -> Result<(), String> {
-        Ok(())
-    }
-
-    /// No-op.
-    pub fn unregister(&mut self) -> Result<(), String> {
-        Ok(())
-    }
-
-    /// Always `None`.
-    pub fn token(&mut self) -> Result<Option<PushToken>, String> {
-        Ok(None)
-    }
-
-    /// Always `None`.
-    pub fn take_event(&mut self) -> Result<Option<PushEvent>, String> {
-        Ok(None)
-    }
-}
-
-#[cfg(any(
-    target_arch = "wasm32",
-    target_os = "android",
-    target_os = "ios",
-    desktop
-))]
-impl Default for PushNotifications {
-    fn default() -> Self {
-        Self::new()
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        {
+            let plugin = plugin()?;
+            crate::notify::next("push_notifications", "event", || take_event(plugin)).await
+        }
     }
 }
 
