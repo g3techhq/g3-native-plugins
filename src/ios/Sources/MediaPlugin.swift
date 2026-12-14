@@ -21,9 +21,10 @@ import WebKit
  */
 @objc(MediaPlugin)
 public class MediaPlugin: NSObject {
-    /// The element the host app plays through. Matched to the Android plugin's
-    /// selector so a single player serves both.
-    private static let videoSelector = "#tawny-player video"
+    /// The element the host app plays through: a `<video>` marked
+    /// `data-g3-media`, or the first one inside an element marked so. The same
+    /// selector as the Android plugin's, so a single player serves both.
+    private static let videoSelector = "[data-g3-media] video, video[data-g3-media]"
 
     /// Android's picture-in-picture actions use ten-second steps; the lock
     /// screen and Control Center use the same ones here.
@@ -212,22 +213,22 @@ public class MediaPlugin: NSObject {
         return .success
     }
 
-    // The `__tawnyPlaybackIntent` flag mirrors the Android plugin: it records
+    // The `__g3PlaybackIntent` flag mirrors the Android plugin: it records
     // that the user, not the page, asked for this state change.
     private static let playScript = """
     (() => { const v = document.querySelector('\(videoSelector)'); if (!v) return 'missing';
-    v.__tawnyPlaybackIntent = true; v.play().catch(() => {}); return 'playing'; })()
+    v.__g3PlaybackIntent = true; v.play().catch(() => {}); return 'playing'; })()
     """
 
     private static let pauseScript = """
     (() => { const v = document.querySelector('\(videoSelector)'); if (!v) return 'missing';
-    v.__tawnyPlaybackIntent = false; v.pause(); return 'paused'; })()
+    v.__g3PlaybackIntent = false; v.pause(); return 'paused'; })()
     """
 
     private static let toggleScript = """
     (() => { const v = document.querySelector('\(videoSelector)'); if (!v) return 'missing';
-    if (v.paused) { v.__tawnyPlaybackIntent = true; v.play().catch(() => {}); return 'playing'; }
-    v.__tawnyPlaybackIntent = false; v.pause(); return 'paused'; })()
+    if (v.paused) { v.__g3PlaybackIntent = true; v.play().catch(() => {}); return 'playing'; }
+    v.__g3PlaybackIntent = false; v.pause(); return 'paused'; })()
     """
 
     private static func seekScript(by seconds: TimeInterval) -> String {

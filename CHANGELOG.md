@@ -132,6 +132,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Breaking** for pages using `media`: the plugins find the player through a
+  `data-g3-media` marker (on the `<video>` or an element around it) instead
+  of Tawny's `#tawny-player video`, and read `data-title`, `data-artist`
+  (or `data-channel`) and `data-artwork` (or `data-thumbnail`) from it. The
+  page events are `g3mediaplaybackresume` and `g3mediapictureinpicturechange`
+  (were `tawnynative…`), and the playback flag is `__g3PlaybackIntent`. The
+  Android notification channel is `g3_media_playback`; the old one is
+  removed.
+- README: `main` works from git with upstream Dioxus 0.8.0-alpha.4, except
+  hosted mode, iOS device installs and Android background media, which need
+  the fork.
+
 - **Breaking:** `updater` now updates the installed app instead of the files
   the WebView loads. It checks a Tauri-style update server, downloads this
   platform's build, verifies its minisign signature, and installs it: the APK

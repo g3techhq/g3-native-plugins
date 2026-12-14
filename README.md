@@ -99,26 +99,38 @@ Enable only the plugins your app uses:
 g3-native-plugins = { version = "0.4", features = ["clipboard", "auth", "external-url"] }
 ```
 
-`main` builds against Dioxus `=0.8.0-alpha.3` from the
-[Gateway3B fork](https://github.com/Gateway3B/dioxus) (upstream `main` plus the
-g3 commits), and nothing from it is published until Dioxus 0.8.0 is: a
-crates.io release that only builds with a `[patch]` would be broken for
-everyone else. The 0.4 releases on crates.io stay on Dioxus 0.7.9. To use
-`main`, pin Dioxus the same way and patch both into your app's workspace root:
+`main` builds against Dioxus `=0.8.0-alpha.4`. Nothing from it is on
+crates.io yet: the 0.4 releases there stay on Dioxus 0.7.9. Take it from git:
 
 ```toml
 [dependencies]
-dioxus = "=0.8.0-alpha.3"
-g3-native-plugins = { version = "0.4", features = ["clipboard", "auth", "external-url"] }
+dioxus = "=0.8.0-alpha.4"
+g3-native-plugins = { git = "https://github.com/g3techhq/g3-native-plugins", branch = "main", features = ["clipboard", "auth", "external-url"] }
+```
 
+That works with upstream Dioxus 0.8.0-alpha.4 and its `dx`, with three
+exceptions that need the [Gateway3B fork](https://github.com/Gateway3B/dioxus)
+(upstream `main` plus the g3 commits):
+
+- **Hosted mode** (`hosted-page`, `hosted-host`) exists only in the fork.
+- **iOS device installs.** Upstream `dx` leaves the plugins' Swift framework
+  unsigned, so a device refuses the app (the simulator runs it). The fork
+  signs it (DioxusLabs/dioxus#5864, open upstream).
+- **Android background media.** Upstream's WebView pauses with its Activity,
+  which pauses the video; the plugin resumes it when the app returns, after a
+  gap. The fork's WebView keeps playing while playback is active.
+
+To use the fork, pin Dioxus the same way, patch it into your app's workspace
+root, and build with the fork's CLI, since `dx` and the Dioxus crates must
+match:
+
+```toml
 [patch.crates-io]
 dioxus = { git = "https://github.com/Gateway3B/dioxus", branch = "main" }
 dioxus-signals = { git = "https://github.com/Gateway3B/dioxus", branch = "main" }
 manganis = { git = "https://github.com/Gateway3B/dioxus", branch = "main" }
-g3-native-plugins = { git = "https://github.com/g3techhq/g3-native-plugins", branch = "main" }
 ```
 
-Build it with the fork's CLI, since `dx` and the Dioxus crates must match:
 `cargo install --git https://github.com/Gateway3B/dioxus --branch main dioxus-cli --locked`.
 
 ### iOS privacy manifest
@@ -800,6 +812,32 @@ plugins.media.write().set_playback_active(true, "Episode 4")?;
 plugins.media.write().enter_picture_in_picture(16, 9)?;
 plugins.media.write().set_orientation("landscape")?;
 ```
+
+The plugins find the player through the page: mark the `<video>` itself, or an
+element around it, with `data-g3-media`. The marked element's data attributes
+give the system controls their text and picture:
+
+```html
+<div data-g3-media data-title="Episode 4" data-artist="The Channel" data-artwork="/thumbs/4.jpg">
+  <video src="..."></video>
+</div>
+```
+
+What the plugins tell the page, both platforms alike:
+
+- `window` gets `g3mediaplaybackresume` when the app comes back to the
+  foreground, so a page can resume a player the system paused, and
+  `g3mediapictureinpicturechange` (`detail.active`) as picture-in-picture
+  starts and ends. On Android `<html data-android-pip>` is set for the
+  duration, for CSS; on iOS `<html data-ios-app>` is set by `prepare`.
+- A system control that plays or pauses sets `video.__g3PlaybackIntent` to
+  `true` or `false` first, so the page can tell the user's choice from a
+  pause the browser made on its own.
+
+Background audio on iOS needs `audio` in the app's `UIBackgroundModes`. On
+Android, a WebView built by the Gateway3B fork's `dx` keeps running while
+playback is active; with upstream `dx` the WebView pauses with its Activity,
+and the page resumes on `g3mediaplaybackresume` after a short gap.
 
 Both native implementations keep a WebView `<video>` playing once the app stops
 being frontmost and give it lock-screen controls, by the means each platform

@@ -21,7 +21,8 @@ class PlaybackService : Service() {
         const val ACTION_UPDATE_PLAYBACK = "dev.dioxus.g3_native_plugins.media.UPDATE_PLAYBACK"
         /// Paused: leave the notification up, stop being a foreground service.
         const val ACTION_DETACH = "dev.dioxus.g3_native_plugins.media.DETACH"
-        const val CHANNEL_ID = "tawny_playback"
+        const val CHANNEL_ID = "g3_media_playback"
+        const val LEGACY_CHANNEL_ID = "tawny_playback"
         const val NOTIFICATION_ID = 7021
     }
 

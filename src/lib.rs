@@ -883,7 +883,10 @@ mod tests {
         assert!(swift.contains("requestGeometryUpdate"));
         // Same duplicate-event guard as Android, for the same audible reason.
         assert!(swift.contains("if !wasActive || titleChanged"));
-        assert!(swift.contains("__tawnyPlaybackIntent"));
+        assert!(swift.contains("__g3PlaybackIntent"));
+        // The player is whatever the page marks, never one app's element.
+        assert!(swift.contains("[data-g3-media] video, video[data-g3-media]"));
+        assert!(!swift.to_lowercase().contains("tawny"));
     }
 
     #[test]
@@ -1233,8 +1236,10 @@ mod tests {
         assert!(kotlin.contains("COMMAND_REWIND"));
         assert!(kotlin.contains("COMMAND_FORWARD"));
         assert!(kotlin.contains("dataset.androidPip"));
-        assert!(kotlin.contains("tawnynativepictureinpicturechange"));
-        assert!(kotlin.contains("tawnynativeplaybackresume"));
+        assert!(kotlin.contains("g3mediapictureinpicturechange"));
+        assert!(kotlin.contains("g3mediaplaybackresume"));
+        assert!(kotlin.contains("[data-g3-media] video, video[data-g3-media]"));
+        assert!(!kotlin.to_lowercase().contains("tawny"));
         assert!(kotlin.contains("Application.ActivityLifecycleCallbacks"));
         assert!(kotlin.contains("playing && !serviceForeground"));
         assert!(rust.contains("clear_playback"));

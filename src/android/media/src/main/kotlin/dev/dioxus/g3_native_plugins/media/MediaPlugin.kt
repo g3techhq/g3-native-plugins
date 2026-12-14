@@ -66,16 +66,17 @@ class MediaPlugin(private val activity: Activity) {
 
         /// Reads what the system media controls show straight from the player,
         /// so position and duration are the element's own rather than a copy
-        /// that drifts. Title, channel and artwork come from the stage's data
-        /// attributes.
+        /// that drifts. Title, artist and artwork come from the data
+        /// attributes of the element marked `data-g3-media` (see the README).
+        /// `channel` and `thumbnail` are read too, as older names for them.
         private const val PLAYER_STATE_SCRIPT =
-            "(() => { const v=document.querySelector('#tawny-player video');" +
-                "if(!v)return null;const s=document.getElementById('tawny-player');" +
+            "(() => { const v=document.querySelector('[data-g3-media] video, video[data-g3-media]');" +
+                "if(!v)return null;const s=document.querySelector('[data-g3-media]');" +
                 "const d=(s&&s.dataset)||{};let art='';" +
-                "try{if(d.thumbnail)art=new URL(d.thumbnail,location.href).href;}catch(e){}" +
+                "const a=d.artwork||d.thumbnail;try{if(a)art=new URL(a,location.href).href;}catch(e){}" +
                 "return {position:v.currentTime||0," +
                 "duration:Number.isFinite(v.duration)?v.duration:0," +
-                "rate:v.playbackRate||1,title:d.title||'',artist:d.channel||'',artwork:art};})()"
+                "rate:v.playbackRate||1,title:d.title||'',artist:d.artist||d.channel||'',artwork:art};})()"
     }
 
     private var commandReceiver: BroadcastReceiver? = null
@@ -116,14 +117,14 @@ class MediaPlugin(private val activity: Activity) {
             "delete document.documentElement.dataset.androidPip;"
         }
         val script = stateUpdate +
-            "window.dispatchEvent(new CustomEvent('tawnynativepictureinpicturechange'," +
+            "window.dispatchEvent(new CustomEvent('g3mediapictureinpicturechange'," +
             "{detail:{active:$state}}))"
         findWebView(activity.window.decorView)?.evaluateJavascript(script, null)
     }
 
     private fun notifyWebPlaybackResume() {
         findWebView(activity.window.decorView)?.evaluateJavascript(
-            "window.dispatchEvent(new Event('tawnynativeplaybackresume'))",
+            "window.dispatchEvent(new Event('g3mediaplaybackresume'))",
             null,
         )
     }
@@ -311,27 +312,27 @@ class MediaPlugin(private val activity: Activity) {
         }
         val script = when (command) {
             COMMAND_PLAY ->
-                "(() => { const v=document.querySelector('#tawny-player video');" +
-                    "if(!v)return 'missing';v.__tawnyPlaybackIntent=true;" +
+                "(() => { const v=document.querySelector('[data-g3-media] video, video[data-g3-media]');" +
+                    "if(!v)return 'missing';v.__g3PlaybackIntent=true;" +
                     "v.play().catch(()=>{});return 'playing';})()"
             COMMAND_PAUSE ->
-                "(() => { const v=document.querySelector('#tawny-player video');" +
-                    "if(!v)return 'missing';v.__tawnyPlaybackIntent=false;v.pause();return 'paused';})()"
+                "(() => { const v=document.querySelector('[data-g3-media] video, video[data-g3-media]');" +
+                    "if(!v)return 'missing';v.__g3PlaybackIntent=false;v.pause();return 'paused';})()"
             COMMAND_SEEK ->
-                "(() => { const v=document.querySelector('#tawny-player video');" +
+                "(() => { const v=document.querySelector('[data-g3-media] video, video[data-g3-media]');" +
                     "if(!v)return 'missing';v.currentTime=${positionMs / 1000.0};return 'sought';})()"
             COMMAND_REWIND ->
-                "(() => { const v=document.querySelector('#tawny-player video');" +
+                "(() => { const v=document.querySelector('[data-g3-media] video, video[data-g3-media]');" +
                     "if(!v)return 'missing';v.currentTime=Math.max(0,v.currentTime-10);return 'rewound';})()"
             COMMAND_FORWARD ->
-                "(() => { const v=document.querySelector('#tawny-player video');" +
+                "(() => { const v=document.querySelector('[data-g3-media] video, video[data-g3-media]');" +
                     "if(!v)return 'missing';const end=Number.isFinite(v.duration)?v.duration:v.currentTime+10;" +
                     "v.currentTime=Math.min(end,v.currentTime+10);return 'forwarded';})()"
             COMMAND_TOGGLE ->
-                "(() => { const v=document.querySelector('#tawny-player video');" +
-                    "if(!v)return 'missing';if(v.paused){v.__tawnyPlaybackIntent=true;" +
+                "(() => { const v=document.querySelector('[data-g3-media] video, video[data-g3-media]');" +
+                    "if(!v)return 'missing';if(v.paused){v.__g3PlaybackIntent=true;" +
                     "v.play().catch(()=>{});return 'playing';}" +
-                    "v.__tawnyPlaybackIntent=false;v.pause();return 'paused';})()"
+                    "v.__g3PlaybackIntent=false;v.pause();return 'paused';})()"
             else -> return
         }
         webView.evaluateJavascript(script) { result ->
@@ -502,7 +503,11 @@ class MediaPlugin(private val activity: Activity) {
             description = "Keeps video audio playing while the app is in the background"
             setShowBadge(false)
         }
-        activity.getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        val manager = activity.getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(channel)
+        // The channel's id before it was renamed; otherwise the settings list
+        // the same channel twice on devices that had the old one.
+        manager.deleteNotificationChannel(PlaybackService.LEGACY_CHANNEL_ID)
     }
 
     private fun notificationAction(icon: Int, title: String, command: String, requestCode: Int) =
