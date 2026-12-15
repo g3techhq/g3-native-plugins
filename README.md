@@ -9,6 +9,31 @@ Dioxus wrappers for native clipboard/share, Apple and Google auth hooks, externa
 
 The Cargo package is `g3-native-plugins`; the Rust crate name is `g3_native_plugins`.
 
+## Demos
+
+Recorded on Android (a OnePlus phone on Android 16) from the test bed's demo
+screens (`dx serve --android --features demo` in `testbed/`). Each screen shows
+the Rust a caller writes, runs it, and prints what came back. Select a clip for
+the full-size video. iOS recordings are to follow.
+
+<table>
+<tr>
+<td align="center" valign="top"><a href="https://github.com/g3techhq/g3-native-plugins/blob/main/docs/demos/android/share.mp4"><img src="https://raw.githubusercontent.com/g3techhq/g3-native-plugins/main/docs/demos/android/share.webp" width="200" alt="Clipboard and share demo"></a><br><b>Clipboard and share</b></td>
+<td align="center" valign="top"><a href="https://github.com/g3techhq/g3-native-plugins/blob/main/docs/demos/android/external-url.mp4"><img src="https://raw.githubusercontent.com/g3techhq/g3-native-plugins/main/docs/demos/android/external-url.webp" width="200" alt="External URLs demo"></a><br><b>External URLs</b></td>
+<td align="center" valign="top"><a href="https://github.com/g3techhq/g3-native-plugins/blob/main/docs/demos/android/notifications.mp4"><img src="https://raw.githubusercontent.com/g3techhq/g3-native-plugins/main/docs/demos/android/notifications.webp" width="200" alt="Notifications demo"></a><br><b>Notifications</b></td>
+</tr>
+<tr>
+<td align="center" valign="top"><a href="https://github.com/g3techhq/g3-native-plugins/blob/main/docs/demos/android/deep-links.mp4"><img src="https://raw.githubusercontent.com/g3techhq/g3-native-plugins/main/docs/demos/android/deep-links.webp" width="200" alt="Deep links demo"></a><br><b>Deep links</b></td>
+<td align="center" valign="top"><a href="https://github.com/g3techhq/g3-native-plugins/blob/main/docs/demos/android/back.mp4"><img src="https://raw.githubusercontent.com/g3techhq/g3-native-plugins/main/docs/demos/android/back.webp" width="200" alt="System Back demo"></a><br><b>System Back</b></td>
+<td align="center" valign="top"><a href="https://github.com/g3techhq/g3-native-plugins/blob/main/docs/demos/android/media.mp4"><img src="https://raw.githubusercontent.com/g3techhq/g3-native-plugins/main/docs/demos/android/media.webp" width="200" alt="Background media demo"></a><br><b>Background media</b></td>
+</tr>
+<tr>
+<td align="center" valign="top"><a href="https://github.com/g3techhq/g3-native-plugins/blob/main/docs/demos/android/geolocation.mp4"><img src="https://raw.githubusercontent.com/g3techhq/g3-native-plugins/main/docs/demos/android/geolocation.webp" width="200" alt="Geolocation demo"></a><br><b>Geolocation</b></td>
+<td align="center" valign="top"><a href="https://github.com/g3techhq/g3-native-plugins/blob/main/docs/demos/android/camera.mp4"><img src="https://raw.githubusercontent.com/g3techhq/g3-native-plugins/main/docs/demos/android/camera.webp" width="200" alt="Camera permission demo"></a><br><b>Camera permission</b></td>
+<td align="center" valign="top"><a href="https://github.com/g3techhq/g3-native-plugins/blob/main/docs/demos/android/appearance.mp4"><img src="https://raw.githubusercontent.com/g3techhq/g3-native-plugins/main/docs/demos/android/appearance.webp" width="200" alt="Appearance demo"></a><br><b>Appearance</b></td>
+</tr>
+</table>
+
 ## Platform Support
 
 Coverage is not uniform. Where a plugin has no implementation for the target,

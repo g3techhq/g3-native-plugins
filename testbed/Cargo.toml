@@ -12,6 +12,7 @@ publish = false
 dioxus = { version = "=0.8.0-alpha.4", features = [] }
 g3-native-plugins = { path = "..", features = [
     "app-info",
+    "appearance",
     "auth",
     "back-button",
     "camera-microphone",
@@ -23,12 +24,16 @@ g3-native-plugins = { path = "..", features = [
     "media",
     "notifications",
     "push-notifications",
+    "safe-area",
     "storage",
     "updater",
 ] }
 
 [features]
 default = ["mobile"]
+# Open on the demo screens recorded for the README's videos instead of the
+# test cards.
+demo = []
 web = ["dioxus/web"]
 desktop = ["dioxus/desktop"]
 mobile = ["dioxus/mobile"]

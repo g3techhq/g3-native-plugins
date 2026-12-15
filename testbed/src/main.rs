@@ -15,6 +15,8 @@
 
 mod cards;
 
+mod demo;
+
 mod report;
 
 mod status;
@@ -48,7 +50,13 @@ fn main() {
             "https://g3-testbed.example.com/updates/{{target}}/{{arch}}/{{current_version}}",
         ),
     );
-    dioxus::launch(App);
+    // `--features demo` opens on the screens recorded for the README.
+    let app: fn() -> Element = if cfg!(feature = "demo") {
+        demo::DemoApp
+    } else {
+        App
+    };
+    dioxus::launch(app);
 }
 
 #[component]

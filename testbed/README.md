@@ -28,6 +28,19 @@ The app and plugin's direct Dioxus and Manganis dependencies are pinned to
 that need multiple values encode them in one JSON argument because the current
 bridge generator otherwise emits Objective-C selectors that do not compile.
 
+### Demo screens
+
+`--features demo` opens on a different app: one screen per plugin, made for
+recording the README's videos. Each shows the Rust a caller writes, a button
+that runs exactly that, and what came back.
+
+```bash
+dx serve --android --features demo
+```
+
+The deep-link demo opens from any `g3testbed://open/…` link, and the media
+demo streams Big Buck Bunny (CC BY 3.0) from Wikimedia Commons.
+
 Everything that can be checked without a person runs on launch and reports with
 a `G3TESTBED` tag:
 
