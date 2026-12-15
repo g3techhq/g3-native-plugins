@@ -16,6 +16,7 @@ import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.Icon
@@ -104,6 +105,13 @@ class MediaPlugin(private val activity: Activity) {
                 "html[data-android-pip] [data-g3-media] video,html[data-android-pip] video[data-g3-media]{object-fit:contain!important}" +
                 "html[data-android-pip] video::-webkit-media-controls{display:none!important}"
 
+        /// Where the marked player's video sits, in CSS pixels, with the
+        /// viewport width to scale them to the WebView's own pixels.
+        private const val PLAYER_RECT_SCRIPT =
+            "(() => { const v=document.querySelector('[data-g3-media] video, video[data-g3-media]');" +
+                "if(!v)return null;const r=v.getBoundingClientRect();" +
+                "return {x:r.left,y:r.top,w:r.width,h:r.height,vw:window.innerWidth};})()"
+
         private const val PIP_STYLE_SCRIPT =
             "(() => { if(document.getElementById('g3-media-pip-style'))return;" +
                 "const s=document.createElement('style');s.id='g3-media-pip-style';" +
@@ -173,14 +181,23 @@ class MediaPlugin(private val activity: Activity) {
             findWebView(root)?.let { webView ->
                 webView.onResume()
                 webView.resumeTimers()
+                webViewResumedForPictureInPicture = true
             }
         }
     }
 
-    /// The window was closed, not expanded: pause the WebView again, as wry
-    /// would have, unless playback carries on in the background.
+    /// Set while the WebView runs only because picture-in-picture resumed it.
+    private var webViewResumedForPictureInPicture = false
+
+    /// The window was closed, not expanded, so the Activity stopped: pause
+    /// the WebView again, as wry would have, unless playback carries on in
+    /// the background. Not on leaving picture-in-picture itself: that comes
+    /// before an expanding Activity resumes, and pausing there dropped a
+    /// paused video's picture, leaving it black.
     private fun pauseWebViewAfterPictureInPicture() {
-        if (activityResumed || playbackActive) return
+        if (!webViewResumedForPictureInPicture) return
+        webViewResumedForPictureInPicture = false
+        if (playbackActive) return
         findWebView(activity.window.decorView)?.onPause()
     }
 
@@ -342,10 +359,14 @@ class MediaPlugin(private val activity: Activity) {
 
             override fun onActivityStopped(stopped: Activity) {
                 if (stopped === activity && playbackActive) scheduleWebPlaybackResume()
+                if (stopped === activity) pauseWebViewAfterPictureInPicture()
             }
 
             override fun onActivityResumed(resumed: Activity) {
-                if (resumed === activity) activityResumed = true
+                if (resumed === activity) {
+                    activityResumed = true
+                    webViewResumedForPictureInPicture = false
+                }
                 // Back from picture-in-picture to full screen. The mode
                 // listener normally said so already; if the page missed it,
                 // it must not go on showing only the video.
@@ -419,10 +440,11 @@ class MediaPlugin(private val activity: Activity) {
         ),
     )
 
-    private fun buildPictureInPictureParams(): PictureInPictureParams {
+    private fun buildPictureInPictureParams(sourceRectHint: Rect? = null): PictureInPictureParams {
         val builder = PictureInPictureParams.Builder()
             .setAspectRatio(Rational(pipWidth.coerceAtLeast(1), pipHeight.coerceAtLeast(1)))
             .setActions(pipActions())
+        sourceRectHint?.let(builder::setSourceRectHint)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             builder.setSeamlessResizeEnabled(true)
         }
@@ -811,11 +833,7 @@ class MediaPlugin(private val activity: Activity) {
             val owner = activity as? ComponentActivity
             owner?.addOnPictureInPictureModeChangedListener { info ->
                 activity.runOnUiThread {
-                    if (info.isInPictureInPictureMode) {
-                        keepWebViewDrawingInPictureInPicture()
-                    } else {
-                        pauseWebViewAfterPictureInPicture()
-                    }
+                    if (info.isInPictureInPictureMode) keepWebViewDrawingInPictureInPicture()
                     syncPictureInPictureDomState(info.isInPictureInPictureMode)
                     if (info.isInPictureInPictureMode) updatePictureInPictureParams()
                 }
@@ -857,11 +875,53 @@ class MediaPlugin(private val activity: Activity) {
             pipWidth = width.coerceAtLeast(1)
             pipHeight = height.coerceAtLeast(1)
             ensurePictureInPictureCallbacks()
-            // A 16x9 source rectangle describes a tiny region in the top-left
-            // of the Activity, not the video. Omitting that hint lets Android
-            // animate and center the full WebView media surface correctly.
-            activity.enterPictureInPictureMode(buildPictureInPictureParams())
+            val webView = findWebView(activity.window.decorView)
+            if (webView == null) {
+                activity.enterPictureInPictureMode(buildPictureInPictureParams())
+                return@runOnUiThread
+            }
+            webView.evaluateJavascript(PLAYER_RECT_SCRIPT) { result ->
+                activity.enterPictureInPictureMode(
+                    buildPictureInPictureParams(playerSourceRectHint(webView, result)),
+                )
+            }
         }
+    }
+
+    /// Without a hint Android has no picture to grow the window from, and
+    /// showed the app's icon on a white card until the page had drawn. The
+    /// hint is the player's video where it sits, in window pixels, narrowed
+    /// to the requested aspect ratio the way `object-fit: contain` shows it.
+    /// (A rectangle of the bare dimensions, `0,0 - 16,9`, named a speck in the
+    /// top left instead.) None when the page has no marked player.
+    private fun playerSourceRectHint(webView: WebView, result: String?): Rect? {
+        val rect = result?.takeIf { it != "null" }
+            ?.let { runCatching { JSONObject(it) }.getOrNull() }
+            ?: return null
+        val viewportWidth = rect.optDouble("vw", 0.0)
+        if (viewportWidth <= 0.0 || webView.width <= 0) return null
+        val scale = webView.width / viewportWidth
+        val origin = IntArray(2)
+        webView.getLocationInWindow(origin)
+        val left = origin[0] + rect.optDouble("x") * scale
+        val top = origin[1] + rect.optDouble("y") * scale
+        var width = rect.optDouble("w") * scale
+        var height = rect.optDouble("h") * scale
+        if (width < 1.0 || height < 1.0) return null
+        val ratio = pipWidth.toDouble() / pipHeight
+        val fitted = if (width / height > ratio) {
+            val narrowed = height * ratio
+            val inset = (width - narrowed) / 2
+            width = narrowed
+            Rect((left + inset).toInt(), top.toInt(), (left + inset + width).toInt(), (top + height).toInt())
+        } else {
+            val shortened = width / ratio
+            val inset = (height - shortened) / 2
+            height = shortened
+            Rect(left.toInt(), (top + inset).toInt(), (left + width).toInt(), (top + inset + height).toInt())
+        }
+        val visible = Rect(origin[0], origin[1], origin[0] + webView.width, origin[1] + webView.height)
+        return fitted.takeIf { it.intersect(visible) && !it.isEmpty }
     }
 
     /// What the app asks for when nothing else does: its manifest's

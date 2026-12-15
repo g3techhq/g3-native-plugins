@@ -1523,7 +1523,9 @@ mod tests {
         assert!(service.contains("WifiManager.WIFI_MODE_FULL_HIGH_PERF"));
         assert!(service.contains("override fun onDestroy()"));
         assert!(manifest.contains("android:launchMode=\"singleTask\""));
-        assert!(!kotlin.contains("setSourceRectHint"));
+        // The hint is the player's video on the page, never bare dimensions.
+        assert!(kotlin.contains("sourceRectHint?.let(builder::setSourceRectHint)"));
+        assert!(kotlin.contains("playerSourceRectHint(webView, result)"));
         assert!(kotlin.contains("SCREEN_ORIENTATION_SENSOR_LANDSCAPE"));
         assert!(kotlin.contains("--android-status-bar-inset"));
         assert!(service.contains("startForeground"));

@@ -17,7 +17,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Activity; the plugin resumes it for the window and pauses it again if the
   window is closed with nothing playing. Back to full screen, the page no
   longer shows its last picture-in-picture frame in the top left of a white
-  window: the window stays black until the page has drawn, then fades it in.
+  window: the window stays black until the page has drawn, then fades it in,
+  and a paused video keeps its picture instead of turning black. Entering,
+  Android grows the window from the player's video, which the plugin now
+  passes as the source rectangle, instead of showing the app's icon on a
+  white card.
 - `media`: `g3mediapictureinpicturechange` fires once per change. `prepare`
   sent it again on every call, and a hosted app's host calls `prepare` before
   each media call, so a page's handler ran again on every play or pause.
