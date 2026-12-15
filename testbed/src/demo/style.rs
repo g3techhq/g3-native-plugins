@@ -1,8 +1,10 @@
 //! The demo screens' stylesheet. Light and dark follow `appearance.dark()`
 //! through the `.light` / `.dark` class, not the WebView's media query.
+//! Where `dark()` answers `None` (iOS), `.system` follows the media query,
+//! which is right there.
 
 pub const STYLE: &str = r#"
-.demo.light {
+.demo.light, .demo.system {
   color-scheme: light;
   --bg: #f6f7f9; --surface: #ffffff; --fg: #13151a; --muted: #5f6672;
   --line: #e4e7ec; --accent: #e5484d; --accent-fg: #ffffff;
@@ -13,6 +15,15 @@ pub const STYLE: &str = r#"
   --bg: #0f1115; --surface: #181b21; --fg: #eceef1; --muted: #9aa1ad;
   --line: #262a32; --accent: #ff6369; --accent-fg: #160607;
   --ok: #6fdc9b; --err: #ff9d95; --tile: #3a1a1c;
+}
+
+@media (prefers-color-scheme: dark) {
+  .demo.system {
+    color-scheme: dark;
+    --bg: #0f1115; --surface: #181b21; --fg: #eceef1; --muted: #9aa1ad;
+    --line: #262a32; --accent: #ff6369; --accent-fg: #160607;
+    --ok: #6fdc9b; --err: #ff9d95; --tile: #3a1a1c;
+  }
 }
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }

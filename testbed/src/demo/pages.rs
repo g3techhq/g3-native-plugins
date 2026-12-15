@@ -1,7 +1,7 @@
 //! One component per plugin screen. Each runs exactly the code its `Code`
 //! block shows, and puts what came back in an `Outcome`.
 
-use super::{Code, Inbox, Nav, Outcome, Theme, now_ms};
+use super::{Code, Inbox, Nav, Outcome, PLATFORM, Theme, now_ms};
 use dioxus::prelude::*;
 use g3_native_plugins::{
     Action, ActionType, Channel, Importance, NativePlugins, Notification, PermissionState,
@@ -116,6 +116,8 @@ const SHARE_TEXT: &str = "Native share from a Dioxus app: github.com/g3techhq/g3
 pub fn Share() -> Element {
     let clipboard = use_context::<NativePlugins>().clipboard;
     let last: Last = use_signal(|| None);
+    // Both calls can answer the same `Ok(())`, so name the one that did.
+    let mut call = use_signal(|| "returned");
 
     rsx! {
         Code { source: CODE_0 }
@@ -123,6 +125,7 @@ pub fn Share() -> Element {
             button { class: "primary",
                 onclick: move |_| {
                     let started = now_ms();
+                    call.set("share() returned");
                     spawn(async move {
                         show(last, clipboard.share(SHARE_TEXT.into()).await, started);
                     });
@@ -132,6 +135,7 @@ pub fn Share() -> Element {
             button { class: "secondary",
                 onclick: move |_| {
                     let started = now_ms();
+                    call.set("copy_to_clipboard() returned");
                     spawn(async move {
                         show(last, clipboard.copy_to_clipboard(SHARE_TEXT.into()).await, started);
                     });
@@ -139,7 +143,7 @@ pub fn Share() -> Element {
                 "Copy"
             }
         }
-        Result_ { label: "returned", last }
+        Result_ { label: call(), last }
     }
 }
 
@@ -237,7 +241,7 @@ async fn with_reply(notifications: g3_native_plugins::Notifications) -> Result<(
     notifications
         .show(
             &Notification::new(2, "Alex")
-                .body("Is the Android build up?")
+                .body(format!("Is the {PLATFORM} build up?"))
                 .action_type("message")
                 .channel("demo")
                 .schedule(Schedule::At {
@@ -263,7 +267,13 @@ pub fn DeepLinks() -> Element {
                 div { key: "{index}", class: "outcome-value ok", "Ok({link:?})" }
             }
         }
-        p { class: "note", "Try g3testbed://open/… or a verified App Link." }
+        p { class: "note",
+            if cfg!(target_os = "ios") {
+                "Try g3testbed://open/… or a Universal Link."
+            } else {
+                "Try g3testbed://open/… or a verified App Link."
+            }
+        }
     }
 }
 
@@ -463,29 +473,41 @@ pub fn Appearance() -> Element {
     let dark = use_context::<Theme>().0;
     let mut webview = use_signal(|| None::<bool>);
 
+    // Live: on iOS this is what follows the system.
     use_future(move || async move {
         let mut query = document::eval(
-            "dioxus.send(window.matchMedia('(prefers-color-scheme: dark)').matches);",
+            "const q = window.matchMedia('(prefers-color-scheme: dark)');
+             dioxus.send(q.matches);
+             q.addEventListener('change', (e) => dioxus.send(e.matches));
+             await new Promise(() => {});",
         );
-        if let Ok(matches) = query.recv::<bool>().await {
+        while let Ok(matches) = query.recv::<bool>().await {
             webview.set(Some(matches));
         }
     });
 
     let scheme = |dark: bool| if dark { "dark" } else { "light" };
+    // Android's WebView misreports the theme; iOS's reports it truly, and
+    // `dark()` answers `None` there.
+    let webview_true = dark().is_none();
+    let how = if cfg!(target_os = "ios") {
+        "Switch Dark Mode in Control Center or Settings."
+    } else {
+        "Switch the phone's dark theme from quick settings."
+    };
 
     rsx! {
         Code { source: CODE_8 }
         Outcome {
             label: "the WebView's prefers-color-scheme",
             value: webview().map(|dark| scheme(dark).to_string()),
-            ok: false,
+            ok: webview_true,
         }
         Outcome {
             label: "appearance.dark()",
             value: Some(format!("{:?}", dark())),
             ok: true,
         }
-        p { class: "note", "Switch the phone's dark theme from quick settings." }
+        p { class: "note", "{how}" }
     }
 }

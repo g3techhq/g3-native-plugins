@@ -29,7 +29,7 @@ hosts = ["g3-testbed.example.com"]
 paths = ["/open/*"]
 
 [background]
-modes = ["audio"]
+audio = true
 
 [android]
 min_sdk = 24

@@ -155,6 +155,13 @@ const RESUME_KEY: &str = "demo.resume";
 
 const HOME_KEY: &str = "home";
 
+/// The platform named on the home screen.
+pub const PLATFORM: &str = if cfg!(target_os = "ios") {
+    "iOS"
+} else {
+    "Android"
+};
+
 #[component]
 pub fn DemoApp() -> Element {
     rsx! {
@@ -254,10 +261,12 @@ fn Shell() -> Element {
         }
     });
 
-    let theme = if dark().unwrap_or(false) {
-        "demo dark"
-    } else {
-        "demo light"
+    // iOS answers `None`: the WebView's own media query already follows
+    // the system there, so the page goes by that.
+    let theme = match dark() {
+        Some(true) => "demo dark",
+        Some(false) => "demo light",
+        None => "demo system",
     };
     let slide = if (nav.went_back)() {
         "slide-back"
@@ -288,7 +297,7 @@ fn Home() -> Element {
 
     rsx! {
         header { class: "home-head",
-            div { class: "eyebrow", "Dioxus · Android" }
+            div { class: "eyebrow", "Dioxus · {PLATFORM}" }
             h1 { "g3-native-plugins" }
             p { class: "lede", "Native APIs for Dioxus apps." }
         }
