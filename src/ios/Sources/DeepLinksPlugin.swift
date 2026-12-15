@@ -324,16 +324,23 @@ public class DeepLinksPlugin: NSObject {
             return imp_implementationWithBlock(block)
         }
 
-        typealias Connect = @convention(c) (AnyObject, Selector, AnyObject, AnyObject, AnyObject) -> Void
+        typealias Connect = @convention(c) (AnyObject, Selector, AnyObject?, AnyObject?, AnyObject?) -> Void
         let connectSelector = NSSelectorFromString("scene:willConnectToSession:options:")
         hook(cls, connectSelector, "v@:@@@") { original in
             let originalFn = original.map { unsafeBitCast($0, to: Connect.self) }
-            let block: @convention(block) (AnyObject, AnyObject, AnyObject, AnyObject) -> Void = {
+            let block: @convention(block) (AnyObject, AnyObject?, AnyObject?, AnyObject?) -> Void = {
                 receiver, scene, session, options in
+                // Read through KVC: UIKit can hand over options whose sets
+                // are nil though Swift imports them as non-optional, and
+                // reading `userActivities` directly then traps at launch.
                 if let options = options as? UIScene.ConnectionOptions {
-                    enqueue(urlContexts: options.urlContexts as NSSet)
-                    for activity in options.userActivities {
-                        enqueue(activity: activity)
+                    if let contexts = options.value(forKey: "URLContexts") as? NSSet {
+                        enqueue(urlContexts: contexts)
+                    }
+                    if let activities = options.value(forKey: "userActivities") as? Set<NSUserActivity> {
+                        for activity in activities {
+                            enqueue(activity: activity)
+                        }
                     }
                 }
                 // The windowing layer attaches its window to the scene here;

@@ -6,6 +6,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- `deep-links` on iOS: an app no longer crashes at launch when UIKit connects
+  its scene with options whose URL contexts or user activities are nil.
+  The scene hook read them as non-optional and trapped.
+
 ## [0.5.0] - 2026-12-14
 
 ### Added
