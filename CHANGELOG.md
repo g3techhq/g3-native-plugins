@@ -132,6 +132,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- `hosted-host` no longer turns on `dioxus/hosted`, which only the Dioxus fork
+  has: the app turns it on beside `hosted-host`, as every g3 app already does.
+  Naming it here stopped Cargo resolving the crate against published Dioxus,
+  so `cargo package` failed; it now passes against Dioxus 0.8.0-alpha.4. The
+  crate's own all-feature checks add `--features dioxus/hosted`, and docs.rs
+  builds every feature but `hosted-host`.
+
 - **Breaking:** results reach Rust through callbacks, not polling
   (`docs/callbacks.md`). Kotlin and Swift notify Rust when they store a
   result (`RegisterNatives` on Android, a function pointer handed to Swift),

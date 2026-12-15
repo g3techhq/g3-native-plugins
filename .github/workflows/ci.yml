@@ -81,7 +81,7 @@ jobs:
             echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$bin/aarch64-linux-android24-clang"
           } >> "$GITHUB_ENV"
       - name: Check Android target
-        run: cargo check --target aarch64-linux-android --all-features
+        run: cargo check --target aarch64-linux-android --all-features --features dioxus/hosted
       - name: Lint Android testbed
         run: cargo clippy --manifest-path testbed/Cargo.toml --target aarch64-linux-android --all-targets --no-deps -- -D warnings
       - name: Install Java
@@ -124,14 +124,14 @@ jobs:
           targets: aarch64-apple-ios, aarch64-apple-ios-sim
           components: clippy
       - name: Check macOS target
-        run: cargo check --all-features
+        run: cargo check --all-features --features dioxus/hosted
       - name: Check iOS Simulator target
-        run: cargo check --target aarch64-apple-ios-sim --all-features
+        run: cargo check --target aarch64-apple-ios-sim --all-features --features dioxus/hosted
       - name: Lint the iOS target
         # The Swift bindings are compiled only for iOS, so no other job lints
         # them. Same as `just check-ios`.
         run: |
-          cargo clippy --target aarch64-apple-ios --all-features --no-deps -- -D warnings
+          cargo clippy --target aarch64-apple-ios --all-features --features dioxus/hosted --no-deps -- -D warnings
           cargo clippy --target aarch64-apple-ios --no-deps --features "appearance back-button clipboard external-url media storage" -- -D warnings
       - name: Swift framework holds only the enabled plugins
         # ITMS-90683: a framework referencing a permission API the app does not

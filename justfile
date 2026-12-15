@@ -16,22 +16,22 @@ format-check:
 
 check:
     cargo check
-    cargo check --all-features
-    cargo check --all-features --target wasm32-unknown-unknown
+    cargo check --all-features --features dioxus/hosted
+    cargo check --all-features --features dioxus/hosted --target wasm32-unknown-unknown
 
 lint:
     cargo clippy --all-targets --no-deps
-    cargo clippy --all-targets --all-features --no-deps
+    cargo clippy --all-targets --all-features --features dioxus/hosted --no-deps
 
 lint-strict:
     cargo clippy --all-targets --no-deps -- -D warnings
-    cargo clippy --all-targets --all-features --no-deps -- -D warnings
-    cargo clippy --all-features --target wasm32-unknown-unknown --no-deps -- -D warnings
+    cargo clippy --all-targets --all-features --features dioxus/hosted --no-deps -- -D warnings
+    cargo clippy --all-features --features dioxus/hosted --target wasm32-unknown-unknown --no-deps -- -D warnings
 
 test:
     cargo nextest run
-    cargo nextest run --all-features
-    cargo test --doc --all-features
+    cargo nextest run --all-features --features dioxus/hosted
+    cargo test --doc --all-features --features dioxus/hosted
 
 spell:
     typos
@@ -63,7 +63,7 @@ style-test:
 
 # The Swift bindings, which only an iOS build compiles (needs macOS).
 check-ios:
-    cargo clippy --target aarch64-apple-ios --all-features --no-deps -- -D warnings
+    cargo clippy --target aarch64-apple-ios --all-features --features dioxus/hosted --no-deps -- -D warnings
     cargo clippy --target aarch64-apple-ios --no-deps --features "appearance back-button clipboard external-url media storage" -- -D warnings
     scripts/check-swift-subset.sh
 

@@ -15,7 +15,13 @@ include = ["Cargo.toml", "build.rs", "README.md", "CHANGELOG.md", "LICENSE-MIT",
 [package.metadata.docs.rs]
 # Every plugin, documented as an app on a phone sees it: most plugins have no
 # API on docs.rs's default Linux target, where they would not show up at all.
-all-features = true
+# Every feature but `hosted-host`, which needs the Dioxus fork's `hosted`.
+features = [
+    "app-info", "appearance", "auth", "back-button", "camera-microphone", "clipboard",
+    "deep-links", "external-url", "foreground-service", "geolocation", "hosted-page",
+    "in-app-purchases", "media", "notifications", "push-notifications", "safe-area",
+    "storage", "updater", "updater-install",
+]
 default-target = "aarch64-linux-android"
 targets = ["aarch64-linux-android", "aarch64-apple-ios", "wasm32-unknown-unknown"]
 
@@ -136,7 +142,11 @@ hosted-page = [
     "web-sys/RequestInit",
     "web-sys/Response",
 ]
-hosted-host = ["dioxus/hosted", "dep:axum", "dep:futures-util", "dep:tokio"]
+# `hosted-host` needs `dioxus/hosted` as well, which only the fork has: the app
+# turns it on beside this one (`hosted-host = ["dioxus/hosted",
+# "g3-native-plugins/hosted-host"]`). Naming it here would stop Cargo resolving
+# this crate against published Dioxus at all, for every app, hosted or not.
+hosted-host = ["dep:axum", "dep:futures-util", "dep:tokio"]
 
 [patch.crates-io]
 # Dioxus fork (upstream main + g3 commits; see G3-PATCHES.md there). Local

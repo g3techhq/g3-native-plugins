@@ -69,7 +69,10 @@ connect it to the host's native code:
   host's snapshot, kept current by its event stream.
 - `hosted-host`, on the Android, iOS or desktop app: registers the routes
   and the page's starting state with `dioxus-hosted`, which mounts them; the
-  app writes nothing for it. The host runs every call on one thread
+  app writes nothing for it beyond turning on the fork's `dioxus/hosted`
+  beside it (`hosted-host = ["dioxus/hosted", "g3-native-plugins/hosted-host"]`).
+  This crate leaves that to the app, so it still resolves against published
+  Dioxus. The host runs every call on one thread
   that owns the plugins, since some (Windows' share sheet) are bound to it. Each call runs the plugin's native code for that
   platform, so it does there what the native build does (on iOS, Appearance
   reports no system theme and the page follows its own
