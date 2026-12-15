@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-15
+
 ### Fixed
 
 - `deep-links` on iOS: an app no longer crashes at launch when UIKit connects
