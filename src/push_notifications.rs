@@ -155,13 +155,12 @@ impl WireEvent {
 /// Remote push: APNs on iOS, Firebase Cloud Messaging on Android.
 ///
 /// ```rust,ignore
-/// fn main() {
-///     // Early, so a push that launched the app is not missed.
-///     let _ = Notifications::new().prepare();
-///     let _ = PushNotifications::new().prepare();
-///     dioxus::launch(App);
-/// }
+/// // In `main`, before `dioxus::launch`, so a push that launched the app is
+/// // not missed:
+/// let _ = Notifications::new().prepare();
+/// let _ = PushNotifications::new().prepare();
 ///
+/// // Then in a component:
 /// let plugins = use_context::<NativePlugins>();
 /// let (notifications, push) = (plugins.notifications, plugins.push_notifications);
 /// spawn(async move {
@@ -205,7 +204,8 @@ impl WireEvent {
 /// APNs token through FCM's APNs support, or send to APNs itself.
 ///
 /// The web and desktop builds are inert, so callers need no cfg of their own:
-/// there is no token, and `register` and `next_event` fail at once saying so.
+/// there is no token, `register` fails at once saying so, and `next_event`
+/// never yields.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct PushNotifications;
 
