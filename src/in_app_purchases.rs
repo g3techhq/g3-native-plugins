@@ -325,6 +325,12 @@ impl InAppPurchases {
         Self
     }
 
+    /// Whether there is a store to buy from: Android (Play) and iOS (the App
+    /// Store). Elsewhere every request answers `Err`.
+    pub const fn is_supported(&self) -> bool {
+        cfg!(any(target_os = "android", target_os = "ios"))
+    }
+
     /// Connect to the store and start listening for transactions.
     ///
     /// Call this at startup rather than at the point of sale. Both platforms

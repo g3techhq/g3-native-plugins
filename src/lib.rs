@@ -55,6 +55,18 @@ mod android_bridge;
 mod native;
 mod notify;
 
+/// The browser plumbing the web implementations share.
+#[cfg(all(
+    target_arch = "wasm32",
+    any(
+        feature = "appearance",
+        feature = "camera-microphone",
+        feature = "geolocation",
+        feature = "media"
+    )
+))]
+mod web;
+
 #[cfg(feature = "app-info")]
 mod app_info;
 
@@ -134,7 +146,8 @@ cfg_if::cfg_if! {
     if #[cfg(feature = "auth")] { mod auth;
 
     #[cfg(any(target_os = "android", target_os = "ios", desktop, target_arch = "wasm32"))]
-    #[allow(unused_imports, reason = "The shared facade exposes imports used only by selected platform features.")] pub use auth::Auth; }
+    #[allow(unused_imports, reason = "The shared facade exposes imports used only by selected platform features.")] pub use auth::Auth;
+    pub use auth::GoogleClientIds; }
 }
 cfg_if::cfg_if! {
     if #[cfg(feature = "back-button")] { mod back_button;
@@ -816,7 +829,7 @@ mod tests {
         assert!(source.contains("pub struct Auth;"));
         assert_eq!(source.matches("pub struct Auth").count(), 1);
         for signature in [
-            "pub async fn sign_in_with_google(&self, client_id: &str) -> Result<Option<String>, String>",
+            "pub async fn sign_in_with_google(",
             "pub async fn sign_in_with_google_nonce(",
             "pub async fn sign_in_with_apple(",
             "pub async fn sign_in_with_apple_in_browser(",
@@ -1380,9 +1393,9 @@ mod tests {
         // Cloud project and is checked against an Android client registered
         // there for the app's package and certificate, so a library carrying
         // its own could only ever authenticate the app it shipped with.
-        assert!(auth.contains(
-            "pub async fn sign_in_with_google(&self, client_id: &str) -> Result<Option<String>, String>",
-        ));
+        // The ids travel as one value, so one call site serves every target.
+        assert!(auth.contains("client: impl Into<GoogleClientIds>,"));
+        assert!(auth.contains("let client_id = client.for_this_platform();"));
         assert!(auth.contains("plugin.call_unit_str(\"startGoogleAuthFromRust\", client_id)"));
         assert!(kotlin_auth.contains("fun startGoogleAuthFromRust(serverClientId: String)"));
         assert!(kotlin_auth.contains("fun getPendingResult(): String?"));

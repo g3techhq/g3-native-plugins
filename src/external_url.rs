@@ -63,6 +63,16 @@ impl ExternalUrl {
         Self
     }
 
+    /// Whether URLs open here: everywhere.
+    pub const fn is_supported(&self) -> bool {
+        cfg!(any(
+            target_arch = "wasm32",
+            target_os = "android",
+            target_os = "ios",
+            desktop
+        ))
+    }
+
     /// Construct the native plugin ahead of the first [`Self::open`]. In a
     /// browser, checks there is a window to open from.
     pub fn prepare(&self) -> Result<(), String> {

@@ -35,8 +35,12 @@ const MEDIA_PLUGIN_CLASS: &str = "dev.dioxus.g3_native_plugins.media.MediaPlugin
 /// shows WebKit's own Now Playing entry, which the plugin fills through the
 /// page's Media Session from the player's `data-*` attributes.
 ///
-/// The web and desktop builds are inert, so callers need no cfg of their own.
-/// In a hosted page, every call goes to the host's media session.
+/// In a browser the same calls use the Media Session API (the system's media
+/// controls, filled from the same `data-*` attributes), picture-in-picture,
+/// Screen Orientation and the Fullscreen API, and the page gets the same
+/// `g3mediapictureinpicturechange` event. Desktop is inert for now, so callers
+/// need no cfg of their own. In a hosted page, every call goes to the host's
+/// media session.
 ///
 /// The controls reach the page as events on the player, not Rust, so nothing
 /// here waits on the native side. Every handle drives the one native plugin
@@ -74,6 +78,16 @@ impl Media {
         Self
     }
 
+    /// Whether the calls reach the system's media controls: Android, iOS and a
+    /// browser (hosted or not). Desktop is inert for now.
+    pub const fn is_supported(&self) -> bool {
+        cfg!(any(
+            target_os = "android",
+            target_os = "ios",
+            target_arch = "wasm32"
+        ))
+    }
+
     /// Initializes the media session: Android's session and listeners, the
     /// iOS audio session and remote-command handlers.
     pub fn prepare(&self) -> Result<(), String> {
@@ -95,6 +109,8 @@ impl Media {
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         {
             crate::forward_to_host!("media", "prepare", {});
+            #[cfg(all(target_arch = "wasm32", not(feature = "hosted-page")))]
+            return web::call("prepare", serde_json::json!({}));
             #[allow(unreachable_code, reason = "A hosted page has already returned.")]
             Ok(())
         }
@@ -126,6 +142,8 @@ impl Media {
         {
             let _ = (width, height);
             crate::forward_to_host!("media", "enter_picture_in_picture", { "width": width, "height": height });
+            #[cfg(all(target_arch = "wasm32", not(feature = "hosted-page")))]
+            return web::call("pip", serde_json::json!({}));
             #[allow(unreachable_code, reason = "A hosted page has already returned.")]
             Ok(())
         }
@@ -152,6 +170,11 @@ impl Media {
         {
             let _ = &orientation;
             crate::forward_to_host!("media", "set_orientation", { "orientation": orientation });
+            #[cfg(all(target_arch = "wasm32", not(feature = "hosted-page")))]
+            return web::call(
+                "orientation",
+                serde_json::json!({ "orientation": orientation }),
+            );
             #[allow(unreachable_code, reason = "A hosted page has already returned.")]
             Ok(())
         }
@@ -177,6 +200,8 @@ impl Media {
         {
             let _ = hidden;
             crate::forward_to_host!("media", "set_system_bars_hidden", { "hidden": hidden });
+            #[cfg(all(target_arch = "wasm32", not(feature = "hosted-page")))]
+            return web::call("bars", serde_json::json!({ "hidden": hidden }));
             #[allow(unreachable_code, reason = "A hosted page has already returned.")]
             Ok(())
         }
@@ -210,6 +235,11 @@ impl Media {
         {
             let _ = (active, &title);
             crate::forward_to_host!("media", "set_playback_active", { "active": active, "title": title });
+            #[cfg(all(target_arch = "wasm32", not(feature = "hosted-page")))]
+            return web::call(
+                "playback",
+                serde_json::json!({ "active": active, "title": title }),
+            );
             #[allow(unreachable_code, reason = "A hosted page has already returned.")]
             Ok(())
         }
@@ -231,8 +261,112 @@ impl Media {
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         {
             crate::forward_to_host!("media", "clear_playback", {});
+            #[cfg(all(target_arch = "wasm32", not(feature = "hosted-page")))]
+            return web::call("clear", serde_json::json!({}));
             #[allow(unreachable_code, reason = "A hosted page has already returned.")]
             Ok(())
         }
+    }
+}
+
+/// The browser's media APIs, behind one script installed on first use.
+#[cfg(all(target_arch = "wasm32", not(feature = "hosted-page")))]
+mod web {
+    use wasm_bindgen::JsCast;
+
+    /// `window.__g3media`: the player is found the way the native plugins
+    /// find it, and the system controls drive it the same way.
+    const INSTALL: &str = r#"
+      if (window.__g3media) return window.__g3media;
+      const player = () => document.querySelector('[data-g3-media] video, video[data-g3-media]');
+      const marker = () => document.querySelector('[data-g3-media]');
+      const session = () => ('mediaSession' in navigator ? navigator.mediaSession : null);
+      const intend = (playing) => { const video = player(); if (video) video.__g3PlaybackIntent = playing; return video; };
+      for (const kind of ['enterpictureinpicture', 'leavepictureinpicture']) {
+        document.addEventListener(kind, () => {
+          window.dispatchEvent(new CustomEvent('g3mediapictureinpicturechange',
+            { detail: { active: kind === 'enterpictureinpicture' } }));
+        }, true);
+      }
+      const handlers = {
+        play: () => intend(true)?.play(),
+        pause: () => intend(false)?.pause(),
+        stop: () => intend(false)?.pause(),
+        seekbackward: (details) => { const video = player(); if (video) video.currentTime = Math.max(0, video.currentTime - (details.seekOffset || 10)); },
+        seekforward: (details) => { const video = player(); if (video) video.currentTime += details.seekOffset || 10; },
+      };
+      const media = {
+        prepare() {
+          const s = session();
+          if (!s) return;
+          for (const [action, handler] of Object.entries(handlers)) {
+            try { s.setActionHandler(action, handler); } catch (_) {}
+          }
+        },
+        playback({ active, title }) {
+          const s = session();
+          if (!s) return;
+          media.prepare();
+          const data = marker()?.dataset || {};
+          if (active) {
+            s.metadata = new MediaMetadata({
+              title: data.title || title || document.title,
+              artist: data.artist || '',
+              artwork: data.artwork ? [{ src: data.artwork }] : [],
+            });
+          }
+          s.playbackState = active ? 'playing' : 'paused';
+        },
+        clear() {
+          const s = session();
+          if (!s) return;
+          s.metadata = null;
+          s.playbackState = 'none';
+        },
+        pip() {
+          const video = player();
+          if (!video) throw new Error('no data-g3-media video on the page');
+          if (!document.pictureInPictureEnabled || !video.requestPictureInPicture) {
+            throw new Error('this browser has no picture-in-picture');
+          }
+          // Settles later; a refusal (no user gesture) is only logged.
+          video.requestPictureInPicture().catch((error) => console.warn('picture-in-picture:', error));
+        },
+        orientation({ orientation }) {
+          const screenOrientation = screen.orientation;
+          if (!screenOrientation) return;
+          if (orientation === 'portrait' || orientation === 'landscape') {
+            // Browsers lock only in fullscreen, and say so by rejecting.
+            screenOrientation.lock?.(orientation).catch(() => {});
+          } else {
+            screenOrientation.unlock?.();
+          }
+        },
+        bars({ hidden }) {
+          if (hidden && !document.fullscreenElement) {
+            document.documentElement.requestFullscreen?.().catch(() => {});
+          } else if (!hidden && document.fullscreenElement) {
+            document.exitFullscreen?.().catch(() => {});
+          }
+        },
+      };
+      window.__g3media = media;
+      return media;
+    "#;
+
+    /// Runs one of the script's functions with `args`.
+    pub(super) fn call(method: &str, args: serde_json::Value) -> Result<(), String> {
+        let media = crate::web::run("", INSTALL, &[])?;
+        let function = js_sys::Reflect::get(&media, &method.into())
+            .map_err(|_| format!("The media script has no {method}"))?;
+        let function: js_sys::Function = function
+            .dyn_into()
+            .map_err(|_| format!("The media script's {method} is not a function"))?;
+        let args = js_sys::JSON::parse(&args.to_string())
+            .map_err(|_| "Failed to encode the media call".to_string())?;
+        function
+            .call1(&media, &args)
+            .map(|_| ())
+            .map_err(|error| crate::web::describe(&format!("Media {method} failed"), &error))
     }
 }

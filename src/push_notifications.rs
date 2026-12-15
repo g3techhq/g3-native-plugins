@@ -303,6 +303,12 @@ impl PushNotifications {
         Self
     }
 
+    /// Whether the app can register for push: Android (FCM) and iOS (APNs).
+    /// Elsewhere `register` and `next_event` answer `Err`.
+    pub const fn is_supported(&self) -> bool {
+        cfg!(any(target_os = "android", target_os = "ios"))
+    }
+
     /// Start listening for taps on pushes and, on iOS, for the token. Call it
     /// in `main`: a push that launched the app is delivered during launch.
     pub fn prepare(&self) -> Result<(), String> {

@@ -99,6 +99,17 @@ impl BackButton {
         Self
     }
 
+    /// Whether there is a system Back to take over: Android, iOS, and a hosted
+    /// page. A browser and desktop own Back themselves; there the calls do
+    /// nothing.
+    pub const fn is_supported(&self) -> bool {
+        cfg!(any(
+            target_os = "android",
+            target_os = "ios",
+            all(feature = "hosted-page", target_arch = "wasm32")
+        ))
+    }
+
     /// Initializes the native bridge without enabling interception. A no-op
     /// where nothing raises the event.
     pub fn prepare(&self) -> Result<(), String> {

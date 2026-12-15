@@ -89,6 +89,17 @@ impl Clipboard {
         Self
     }
 
+    /// Whether copying works here: everywhere. Whether `share` opens a sheet or
+    /// copies is [`has_share_sheet`](Self::has_share_sheet).
+    pub const fn is_supported(&self) -> bool {
+        cfg!(any(
+            target_arch = "wasm32",
+            target_os = "android",
+            target_os = "ios",
+            desktop
+        ))
+    }
+
     /// Copies `text` to the system clipboard. On the web, an error if the
     /// browser refuses (no permission, or not in answer to a user gesture).
     pub async fn copy_to_clipboard(&self, text: String) -> Result<(), String> {

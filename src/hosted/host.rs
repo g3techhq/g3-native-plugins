@@ -189,6 +189,16 @@ fn text(args: &Value, key: &str) -> String {
         .to_owned()
 }
 
+/// The Google client ids a page sent: the web one, and the iOS one if any.
+#[cfg(feature = "auth")]
+fn google_ids(args: &Value) -> crate::GoogleClientIds {
+    let ids = crate::GoogleClientIds::new(text(args, "client_id"));
+    match args.get("ios_client_id").and_then(Value::as_str) {
+        Some(ios) if !ios.trim().is_empty() => ids.ios(ios),
+        _ => ids,
+    }
+}
+
 #[allow(dead_code, reason = "Each argument kind is read by only some plugins.")]
 fn flag(args: &Value, key: &str) -> bool {
     args.get(key).and_then(Value::as_bool).unwrap_or_default()
@@ -317,9 +327,9 @@ fn sign_in(method: &str, args: &Value) -> Result<(), String> {
     watcher().changed.send_modify(|version| *version += 1);
     tokio::spawn(async move {
         let outcome = match method.as_str() {
-            "start_google_auth" => auth.sign_in_with_google(&text(&args, "client_id")).await,
+            "start_google_auth" => auth.sign_in_with_google(google_ids(&args)).await,
             "start_google_auth_with_nonce" => {
-                auth.sign_in_with_google_nonce(&text(&args, "client_id"), &text(&args, "nonce"))
+                auth.sign_in_with_google_nonce(google_ids(&args), &text(&args, "nonce"))
                     .await
             }
             "start_apple_auth" => {

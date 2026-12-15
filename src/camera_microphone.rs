@@ -100,9 +100,13 @@ pub struct CapturePermissions {
 /// });
 /// ```
 ///
-/// The web build is inert: a browser page already has the Permissions API and
-/// its own prompt. Desktop is inert too. There every state reads
-/// [`PermissionState::Prompt`] and a request answers with that at once.
+/// The same calls work in a browser: the state comes from the Permissions API,
+/// and a request asks for a stream (`getUserMedia`), which is what raises the
+/// browser's prompt, then stops it at once. On desktop a WebView's capture is
+/// not behind an app permission the app can read or ask for: the WebView asks
+/// for itself when the page calls `getUserMedia`. There every state reads
+/// [`PermissionState::Granted`] and a request answers with that at once, so
+/// the same code goes straight on to start the stream.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct CameraMicrophone;
 
@@ -146,11 +150,31 @@ impl CameraMicrophone {
         Ok(())
     }
 
+    /// Whether the platform has permission state to report: always, as the
+    /// docs above describe for each one.
+    pub const fn is_supported(&self) -> bool {
+        true
+    }
+
     /// What the app is allowed to capture right now. Cheap: it asks the
     /// platform, which answers at once.
+    ///
+    /// A browser answers the Permissions API with a promise, so there the first
+    /// read says [`PermissionState::Prompt`] until it has answered (and stays
+    /// so in a browser without a `camera` permission name, such as Firefox);
+    /// a request always ends with the real state.
     pub fn check_permissions(&self) -> Result<CapturePermissions, String> {
-        #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        return Ok(CapturePermissions::default());
+        #[cfg(target_arch = "wasm32")]
+        return Ok(CapturePermissions {
+            camera: crate::web::permission("camera"),
+            microphone: crate::web::permission("microphone"),
+        });
+
+        #[cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))]
+        return Ok(CapturePermissions {
+            camera: PermissionState::Granted,
+            microphone: PermissionState::Granted,
+        });
 
         #[cfg(any(target_os = "android", target_os = "ios"))]
         {
@@ -177,7 +201,13 @@ impl CameraMicrophone {
         #[cfg(any(target_os = "android", target_os = "ios"))]
         return self.ask(Prompt::Camera).await;
 
-        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        #[cfg(target_arch = "wasm32")]
+        {
+            web::request("camera").await?;
+            self.check_permissions()
+        }
+
+        #[cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))]
         self.check_permissions()
     }
 
@@ -188,7 +218,13 @@ impl CameraMicrophone {
         #[cfg(any(target_os = "android", target_os = "ios"))]
         return self.ask(Prompt::Microphone).await;
 
-        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        #[cfg(target_arch = "wasm32")]
+        {
+            web::request("microphone").await?;
+            self.check_permissions()
+        }
+
+        #[cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))]
         self.check_permissions()
     }
 
@@ -196,7 +232,16 @@ impl CameraMicrophone {
     ///
     /// The only way back from a permanent refusal, and not reachable from the
     /// page. Leaves the app, so ask before calling it.
+    ///
+    /// A browser has no settings page a site can open: there this answers
+    /// `Err`, and the user changes it from the site's controls in the address
+    /// bar. Desktop has nothing to open either, since it never refuses.
     pub fn open_settings(&self) -> Result<(), String> {
+        #[cfg(target_arch = "wasm32")]
+        return Err(
+            "A browser has no settings page a site can open; the site's permissions are in the address bar".to_string(),
+        );
+
         #[cfg(any(target_os = "android", target_os = "ios"))]
         {
             let plugin = plugin()?;
@@ -205,6 +250,7 @@ impl CameraMicrophone {
             #[cfg(target_os = "ios")]
             openSettingsFromRust(plugin)?;
         }
+        #[cfg(not(target_arch = "wasm32"))]
         Ok(())
     }
 
@@ -296,5 +342,41 @@ impl CameraMicrophone {
         }
         answered.changed().await;
         self.check_permissions()
+    }
+}
+
+/// The browser's prompt, raised the only way a page can: by asking for a
+/// stream, which is stopped as soon as it is granted.
+#[cfg(target_arch = "wasm32")]
+mod web {
+    use crate::permissions::PermissionState;
+    use wasm_bindgen::JsValue;
+
+    /// `kind` is the Permissions API's name: `"camera"` or `"microphone"`.
+    pub(super) async fn request(kind: &'static str) -> Result<(), String> {
+        let asked = crate::web::settle(
+            "kind",
+            "if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+               return Promise.reject(new Error('getUserMedia is unavailable (it needs HTTPS)'));
+             }
+             const constraints = kind === 'camera' ? { video: true } : { audio: true };
+             return navigator.mediaDevices.getUserMedia(constraints).then((stream) => {
+               stream.getTracks().forEach((track) => track.stop());
+             });",
+            &[JsValue::from_str(kind)],
+        )
+        .await;
+        match asked {
+            Ok(_) => crate::web::record(kind, PermissionState::Granted),
+            Err(error) => match crate::web::error_name(&error).as_deref() {
+                // Refused, now or before.
+                Some("NotAllowedError" | "SecurityError") => {
+                    crate::web::record(kind, PermissionState::Denied)
+                }
+                // No such device, or it is busy: nothing was decided.
+                _ => return Err(crate::web::describe("Capture failed", &error)),
+            },
+        }
+        Ok(())
     }
 }

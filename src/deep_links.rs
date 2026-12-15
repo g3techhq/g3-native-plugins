@@ -139,6 +139,17 @@ impl DeepLinks {
         Self
     }
 
+    /// Whether links reach the app through [`next_link`](Self::next_link):
+    /// Android, iOS and a hosted page. In a browser the router already has the
+    /// URL, and desktop has no links yet; there `next_link` answers `Err`.
+    pub const fn is_supported(&self) -> bool {
+        cfg!(any(
+            target_os = "android",
+            target_os = "ios",
+            all(feature = "hosted-page", target_arch = "wasm32")
+        ))
+    }
+
     /// Start collecting links.
     ///
     /// Call this as early as the app can. On iOS a link that started the app is

@@ -517,6 +517,12 @@ impl Notifications {
         Self
     }
 
+    /// Whether notifications can be shown: Android and iOS. Elsewhere the calls
+    /// do nothing, lists are empty, and the waits answer `Err`.
+    pub const fn is_supported(&self) -> bool {
+        cfg!(any(target_os = "android", target_os = "ios"))
+    }
+
     /// Start listening for taps and deliveries. Call it as early as the app
     /// can: a tap that launched the app is delivered during launch, and only
     /// to a listener already in place. Calling it again is harmless.

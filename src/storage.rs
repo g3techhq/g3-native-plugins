@@ -101,6 +101,18 @@ impl KeyValueStore {
         Self
     }
 
+    /// Whether values are stored: Android, iOS, Windows, macOS and a browser
+    /// (`localStorage`, **not encrypted**). Linux answers `Err` for now.
+    pub const fn is_supported(&self) -> bool {
+        cfg!(any(
+            target_arch = "wasm32",
+            target_os = "android",
+            target_os = "ios",
+            windows,
+            target_os = "macos"
+        ))
+    }
+
     /// Open the store, creating its encryption key if this is the first run.
     /// Nothing to open on the web; an error on Linux.
     pub fn prepare(&self) -> Result<(), String> {

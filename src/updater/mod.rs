@@ -338,6 +338,12 @@ impl Updater {
         Self
     }
 
+    /// Whether the app can update itself here: Android, iOS, Windows, macOS
+    /// and Linux. A browser is updated by the next deploy.
+    pub const fn is_supported(&self) -> bool {
+        true
+    }
+
     /// Set where to check and which key to trust. Call it before the first
     /// check; calling it again replaces the configuration.
     pub fn configure(&self, config: UpdaterConfig) -> Result<(), String> {
@@ -575,6 +581,12 @@ impl Updater {
     /// is its host's: the calls go there, and the state comes back with the host's snapshot.
     pub const fn new() -> Self {
         Self
+    }
+
+    /// Whether the app can update itself here: in a hosted page, through its
+    /// host; in a plain browser, no, since the next deploy is the update.
+    pub const fn is_supported(&self) -> bool {
+        cfg!(feature = "hosted-page")
     }
 
     /// No-op: the host configures its own updater.

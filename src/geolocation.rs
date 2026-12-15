@@ -142,10 +142,12 @@ pub enum LocationState {
 /// `ACCESS_FINE_LOCATION` and `NSLocationWhenInUseUsageDescription`. This
 /// plugin only asks the user at runtime, which Android additionally requires.
 ///
-/// The web build is inert rather than wrapping the browser Geolocation API: a
-/// page can call `navigator.geolocation` itself. Desktop is inert too. There a
-/// position request fails at once with an error saying so, and permissions
-/// read [`PermissionState::Prompt`]. Callers need no cfg of their own.
+/// In a browser the same calls use the Geolocation API (`navigator.geolocation`)
+/// and the Permissions API, so one call site serves the web build too. The
+/// browser shows its own prompt, and only over HTTPS (or `localhost`).
+/// Desktop has no implementation yet: there a position request fails at once
+/// with an error saying so, and permissions read [`PermissionState::Prompt`].
+/// [`is_supported`](Geolocation::is_supported) says which.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Geolocation;
 
@@ -181,10 +183,28 @@ impl Geolocation {
         Ok(())
     }
 
+    /// Whether this platform can locate the device: Android, iOS and the
+    /// browser. Desktop cannot yet.
+    pub const fn is_supported(&self) -> bool {
+        cfg!(any(
+            target_os = "android",
+            target_os = "ios",
+            target_arch = "wasm32"
+        ))
+    }
+
     /// Whether the app may read location right now. Cheap: it asks the
     /// platform, which answers at once.
+    ///
+    /// A browser answers the Permissions API with a promise, so there the first
+    /// read says [`PermissionState::Prompt`] until the browser has answered, and
+    /// later reads follow its changes; [`request_permissions`](Self::request_permissions)
+    /// always ends with the real state.
     pub fn check_permissions(&self) -> Result<PermissionStatus, String> {
-        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        #[cfg(target_arch = "wasm32")]
+        return Ok(web::check());
+
+        #[cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))]
         return Ok(PermissionStatus::default());
 
         #[cfg(any(target_os = "android", target_os = "ios"))]
@@ -205,7 +225,14 @@ impl Geolocation {
     /// has answered. Both platforms prompt only once per install: when there
     /// is nothing to ask (granted, or refused for good), this answers at once
     /// with the state as it is.
+    ///
+    /// A browser has no prompt of its own apart from a position request, so
+    /// there this asks for a position (any cached one will do) and reports
+    /// whether the browser allowed it.
     pub async fn request_permissions(&self) -> Result<PermissionStatus, String> {
+        #[cfg(target_arch = "wasm32")]
+        return web::request().await;
+
         #[cfg(any(target_os = "android", target_os = "ios"))]
         {
             let current = self.check_permissions()?;
@@ -226,6 +253,7 @@ impl Geolocation {
             requestPermissionsFromRust(plugin)?;
             answered.changed().await;
         }
+        #[cfg(not(target_arch = "wasm32"))]
         self.check_permissions()
     }
 
@@ -236,10 +264,13 @@ impl Geolocation {
     /// to [`timeout`](PositionOptions::timeout). A request made while one is in
     /// flight replaces it, and both futures get the newer answer.
     pub async fn current_position(&self, options: PositionOptions) -> Result<Position, String> {
-        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        #[cfg(target_arch = "wasm32")]
+        return web::position(options).await;
+
+        #[cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))]
         {
             let _ = options;
-            Err("Geolocation is not available here; on the web, use navigator.geolocation".into())
+            Err("Geolocation is not available on desktop yet".into())
         }
 
         #[cfg(any(target_os = "android", target_os = "ios"))]
@@ -265,7 +296,10 @@ impl Geolocation {
 
     /// Whether a position request is in flight.
     pub fn location_state(&self) -> LocationState {
-        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        #[cfg(target_arch = "wasm32")]
+        return web::state();
+
+        #[cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))]
         return LocationState::Idle;
 
         #[cfg(any(target_os = "android", target_os = "ios"))]
@@ -307,4 +341,120 @@ fn take_position(plugin: &GeolocationHandle) -> Result<Option<Result<Position, S
     Ok(Some(serde_json::from_value(value).map_err(|error| {
         format!("Failed to read position: {error}")
     })))
+}
+
+/// The browser's Geolocation API, for the same calls.
+#[cfg(target_arch = "wasm32")]
+mod web {
+    use super::{LocationState, PermissionStatus, Position, PositionOptions};
+    use crate::permissions::PermissionState;
+    use std::cell::Cell;
+    use wasm_bindgen::JsValue;
+
+    thread_local! {
+        /// Requests in flight. The browser runs each one; the count only
+        /// answers `location_state`.
+        static LOCATING: Cell<u32> = const { Cell::new(0) };
+    }
+
+    /// `GeolocationPositionError.PERMISSION_DENIED`.
+    const PERMISSION_DENIED: f64 = 1.0;
+
+    pub(super) fn check() -> PermissionStatus {
+        let state = crate::web::permission("geolocation");
+        PermissionStatus {
+            location: state,
+            coarse_location: state,
+        }
+    }
+
+    pub(super) async fn request() -> Result<PermissionStatus, String> {
+        let any_fix = PositionOptions {
+            enable_high_accuracy: false,
+            timeout: 60_000,
+            maximum_age: u32::MAX,
+        };
+        let state = match locate(any_fix).await {
+            Ok(_) => PermissionState::Granted,
+            Err(error) if code(&error) == Some(PERMISSION_DENIED) => PermissionState::Denied,
+            // Allowed, but no fix came: unavailable or too slow.
+            Err(error) if code(&error).is_some() => PermissionState::Granted,
+            Err(error) => return Err(crate::web::describe("Geolocation failed", &error)),
+        };
+        crate::web::record("geolocation", state);
+        Ok(check())
+    }
+
+    pub(super) async fn position(options: PositionOptions) -> Result<Position, String> {
+        match locate(options).await {
+            Ok(position) => {
+                crate::web::record("geolocation", PermissionState::Granted);
+                Ok(position)
+            }
+            Err(error) => {
+                if code(&error) == Some(PERMISSION_DENIED) {
+                    crate::web::record("geolocation", PermissionState::Denied);
+                }
+                Err(crate::web::describe("Geolocation failed", &error))
+            }
+        }
+    }
+
+    pub(super) fn state() -> LocationState {
+        if LOCATING.with(Cell::get) > 0 {
+            LocationState::Locating
+        } else {
+            LocationState::Idle
+        }
+    }
+
+    /// One `getCurrentPosition`, with the error object as the browser gave it.
+    async fn locate(options: PositionOptions) -> Result<Position, JsValue> {
+        let options = serde_json::to_string(&options).map_err(|error| {
+            JsValue::from_str(&format!("Failed to encode position options: {error}"))
+        })?;
+        LOCATING.with(|count| count.set(count.get() + 1));
+        // The options' serde names are the Geolocation API's own
+        // (`enableHighAccuracy`, `timeout`, `maximumAge`), and so are the
+        // position's, so the fix crosses as JSON both ways.
+        let settled = crate::web::settle(
+            "options",
+            "return new Promise((resolve, reject) => {
+               if (!navigator.geolocation) {
+                 reject(new Error('the Geolocation API is unavailable (it needs HTTPS)'));
+                 return;
+               }
+               navigator.geolocation.getCurrentPosition(
+                 (fix) => resolve(JSON.stringify({
+                   timestamp: fix.timestamp,
+                   coords: {
+                     latitude: fix.coords.latitude,
+                     longitude: fix.coords.longitude,
+                     accuracy: fix.coords.accuracy,
+                     altitude: fix.coords.altitude,
+                     altitudeAccuracy: fix.coords.altitudeAccuracy,
+                     heading: Number.isNaN(fix.coords.heading) ? null : fix.coords.heading,
+                     speed: fix.coords.speed,
+                   },
+                 })),
+                 (error) => reject({ code: error.code, name: ['', 'PermissionDenied', 'PositionUnavailable', 'Timeout'][error.code] || 'GeolocationError', message: error.message }),
+                 JSON.parse(options),
+               );
+             });",
+            &[JsValue::from_str(&options)],
+        )
+        .await;
+        LOCATING.with(|count| count.set(count.get().saturating_sub(1)));
+        let json = settled?
+            .as_string()
+            .ok_or_else(|| JsValue::from_str("the browser returned no position"))?;
+        serde_json::from_str(&json)
+            .map_err(|error| JsValue::from_str(&format!("Failed to read position: {error}")))
+    }
+
+    fn code(error: &JsValue) -> Option<f64> {
+        js_sys::Reflect::get(error, &"code".into())
+            .ok()
+            .and_then(|code| code.as_f64())
+    }
 }

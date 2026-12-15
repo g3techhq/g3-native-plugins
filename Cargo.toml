@@ -93,6 +93,7 @@ windows = { version = "0.62", optional = true, features = [
     "ApplicationModel_DataTransfer",
     "Foundation",
     "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_System_Registry",
     "Win32_UI_Shell",
 ] }
 
@@ -103,17 +104,17 @@ windows = { version = "0.62", features = ["Win32_Graphics_Gdi", "Win32_System_Co
 [features]
 default = []
 app-info = []
-appearance = []
+appearance = ["dep:wasm-bindgen-futures", "dep:windows"]
 back-button = []
 deep-links = []
 # wasm-bindgen-futures awaits the browser's clipboard and share promises.
 clipboard = ["dep:arboard", "dep:windows", "dep:wasm-bindgen-futures"]
 auth = []
-camera-microphone = []
+camera-microphone = ["dep:wasm-bindgen-futures"]
 external-url = []
-geolocation = []
+geolocation = ["dep:wasm-bindgen-futures"]
 in-app-purchases = []
-media = []
+media = ["dep:wasm-bindgen-futures"]
 notifications = []
 # Android: a foreground service behind an ongoing notification, so its
 # buttons are acted on while the app is in the background. Its own feature

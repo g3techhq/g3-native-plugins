@@ -153,6 +153,17 @@ impl Auth {
         Self
     }
 
+    /// Whether a sign-in flow exists here: Android, iOS, and a hosted page (through
+    /// its host). Desktop and a plain browser have none yet; there every
+    /// sign-in answers `Err`.
+    pub const fn is_supported(&self) -> bool {
+        cfg!(any(
+            target_os = "android",
+            target_os = "ios",
+            all(feature = "hosted-page", target_arch = "wasm32")
+        ))
+    }
+
     /// Construct the native plugin without starting a sign-in, so the first
     /// sign-in opens at once. Nothing to do on the targets without one.
     pub fn prepare(&self) -> Result<(), String> {
@@ -161,9 +172,11 @@ impl Auth {
         Ok(())
     }
 
-    /// Google sign-in against the caller's own Google Cloud project.
+    /// Google sign-in against the caller's own Google Cloud project. Pass a
+    /// [`GoogleClientIds`] with both ids and the plugin picks the right one
+    /// for the platform, or a single `&str` id as before.
     ///
-    /// On Android `client_id` is the **web** client id from that project's
+    /// On Android the id used is the **web** client id from that project's
     /// credentials page (ending `.apps.googleusercontent.com`), not the Android
     /// one: Credential Manager checks it against an Android client registered
     /// in the same project for this app's package and signing certificate, so
@@ -181,8 +194,11 @@ impl Auth {
     /// the app declaring the scheme, and exchanged on the device for an ID
     /// token whose audience is the iOS client. The server must accept that
     /// audience beside the web one.
-    pub async fn sign_in_with_google(&self, client_id: &str) -> Result<Option<String>, String> {
-        google(client_id, None).await
+    pub async fn sign_in_with_google(
+        &self,
+        client: impl Into<GoogleClientIds>,
+    ) -> Result<Option<String>, String> {
+        google(&client.into(), None).await
     }
 
     /// [`sign_in_with_google`](Auth::sign_in_with_google), binding the ID token
@@ -192,13 +208,13 @@ impl Auth {
     /// nonce for, and refuse a replayed one. An empty nonce is an error.
     pub async fn sign_in_with_google_nonce(
         &self,
-        client_id: &str,
+        client: impl Into<GoogleClientIds>,
         nonce: &str,
     ) -> Result<Option<String>, String> {
         if nonce.trim().is_empty() {
             return Err("A Google sign-in nonce must not be empty".to_string());
         }
-        google(client_id, Some(nonce)).await
+        google(&client.into(), Some(nonce)).await
     }
 
     /// Sign in with Apple through the system sheet, with a fresh `state` and
@@ -320,24 +336,29 @@ impl Auth {
     desktop,
     target_arch = "wasm32"
 ))]
-async fn google(client_id: &str, nonce: Option<&str>) -> Result<Option<String>, String> {
+async fn google(client: &GoogleClientIds, nonce: Option<&str>) -> Result<Option<String>, String> {
+    // The host knows which platform it is, so it gets both ids and picks.
     #[cfg(all(feature = "hosted-page", target_arch = "wasm32"))]
     return match nonce {
         Some(nonce) => {
             on_host(
                 "start_google_auth_with_nonce",
-                serde_json::json!({ "client_id": client_id, "nonce": nonce }),
+                serde_json::json!({ "client_id": client.web, "ios_client_id": client.ios, "nonce": nonce }),
             )
             .await
         }
         None => {
             on_host(
                 "start_google_auth",
-                serde_json::json!({ "client_id": client_id }),
+                serde_json::json!({ "client_id": client.web, "ios_client_id": client.ios }),
             )
             .await
         }
     };
+
+    #[cfg(not(all(feature = "hosted-page", target_arch = "wasm32")))]
+    #[allow(unused_variables, reason = "Read only by the targets that sign in.")]
+    let client_id = client.for_this_platform();
 
     #[cfg(target_os = "android")]
     {
@@ -390,6 +411,76 @@ fn unavailable(flow: &str) -> String {
     format!(
         "{flow} is not available here: desktop has no native sign-in, and in a browser g3-auth runs the web flows"
     )
+}
+
+/// The Google OAuth client ids of one Google Cloud project, so one call signs
+/// in on every platform: Android and the web use the **web** client id, iOS
+/// its own **iOS** client id.
+///
+/// ```rust,ignore
+/// let ids = GoogleClientIds::new(GOOGLE_WEB_CLIENT_ID).ios(GOOGLE_IOS_CLIENT_ID);
+/// let outcome = auth.sign_in_with_google(&ids).await;
+/// ```
+///
+/// A plain `&str` converts to ids with only the web one, as every earlier
+/// release took it; on iOS that id is then used as the iOS one.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct GoogleClientIds {
+    /// The web client id (`<id>.apps.googleusercontent.com`): what Android's
+    /// Credential Manager and the browser's Google sign-in ask for.
+    pub web: String,
+    /// The iOS client id, created for the app's bundle id.
+    pub ios: Option<String>,
+}
+
+impl GoogleClientIds {
+    /// Ids with the web client id; add the iOS one with [`ios`](Self::ios).
+    pub fn new(web: impl Into<String>) -> Self {
+        Self {
+            web: web.into(),
+            ios: None,
+        }
+    }
+
+    /// The iOS client id.
+    #[must_use]
+    pub fn ios(mut self, ios: impl Into<String>) -> Self {
+        self.ios = Some(ios.into());
+        self
+    }
+
+    /// The id this platform signs in with.
+    pub fn for_this_platform(&self) -> &str {
+        if cfg!(target_os = "ios") {
+            self.ios.as_deref().unwrap_or(&self.web)
+        } else {
+            &self.web
+        }
+    }
+}
+
+impl From<&str> for GoogleClientIds {
+    fn from(web: &str) -> Self {
+        Self::new(web)
+    }
+}
+
+impl From<String> for GoogleClientIds {
+    fn from(web: String) -> Self {
+        Self::new(web)
+    }
+}
+
+impl From<&String> for GoogleClientIds {
+    fn from(web: &String) -> Self {
+        Self::new(web.as_str())
+    }
+}
+
+impl From<&GoogleClientIds> for GoogleClientIds {
+    fn from(ids: &GoogleClientIds) -> Self {
+        ids.clone()
+    }
 }
 
 /// Start an attempt with `start` (which resets the native slots), then wait
@@ -457,7 +548,23 @@ async fn on_host(method: &'static str, args: serde_json::Value) -> Result<Option
 
 #[cfg(test)]
 mod tests {
-    use super::{google_request_json, is_oauth_client_id};
+    use super::{GoogleClientIds, google_request_json, is_oauth_client_id};
+
+    #[test]
+    fn one_set_of_google_ids_serves_every_platform() {
+        let ids = GoogleClientIds::new("web.apps.googleusercontent.com")
+            .ios("ios.apps.googleusercontent.com");
+        let expected = if cfg!(target_os = "ios") {
+            "ios.apps.googleusercontent.com"
+        } else {
+            "web.apps.googleusercontent.com"
+        };
+        assert_eq!(ids.for_this_platform(), expected);
+
+        // A bare id, as every earlier release took it, is used everywhere.
+        let bare = GoogleClientIds::from("only.apps.googleusercontent.com");
+        assert_eq!(bare.for_this_platform(), "only.apps.googleusercontent.com");
+    }
 
     #[test]
     fn the_swift_google_request_carries_the_client_id_and_an_optional_nonce() {

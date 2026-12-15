@@ -55,11 +55,18 @@ impl SystemAppearance {
         Self
     }
 
-    /// Whether the system is in dark mode, where the web view misreports it.
+    /// Whether [`dark`](Self::dark) answers here: everywhere but iOS, whose
+    /// WKWebView already reports the system theme to the page.
+    pub const fn is_supported(&self) -> bool {
+        !cfg!(target_os = "ios")
+    }
+
+    /// Whether the system is in dark mode.
     ///
-    /// `None` means the page's own `prefers-color-scheme` is already right:
-    /// on the web and on Apple platforms, and on Android if the system could
-    /// not be asked.
+    /// Asked of the system on Android (whose WebView misreports it), Windows,
+    /// macOS and Linux (GNOME's `color-scheme`), and of `prefers-color-scheme`
+    /// in a browser. `None` where it cannot be asked: on iOS, where the page's
+    /// own media query is already right, and where the system did not answer.
     pub fn dark(&self) -> Option<bool> {
         #[cfg(target_os = "android")]
         {
@@ -71,8 +78,13 @@ impl SystemAppearance {
         #[cfg(all(feature = "hosted-page", target_arch = "wasm32"))]
         return crate::hosted::page::value("appearance.dark").and_then(|dark| dark.as_bool());
 
-        #[cfg(not(target_os = "android"))]
-        #[allow(unreachable_code, reason = "A hosted page has already returned.")]
+        #[cfg(all(target_arch = "wasm32", not(feature = "hosted-page")))]
+        return web::dark();
+
+        #[cfg(desktop)]
+        return desktop::dark();
+
+        #[cfg(target_os = "ios")]
         None
     }
 
@@ -86,10 +98,29 @@ impl SystemAppearance {
     /// }
     /// ```
     ///
-    /// Android only. Elsewhere it never resolves: where [`dark`](Self::dark)
-    /// answers `None`, the page's own `prefers-color-scheme` already changes
-    /// with the system.
+    /// Answers on Android, Windows, a hosted page and a browser. Elsewhere
+    /// (iOS, macOS, Linux) it never resolves: on iOS the page's own
+    /// `prefers-color-scheme` already changes with the system.
     pub async fn dark_changed(&self) -> Option<bool> {
+        #[cfg(all(feature = "hosted-page", target_arch = "wasm32"))]
+        {
+            // The host's event stream wakes this when its value changes.
+            crate::notify::listen("appearance", "dark").changed().await;
+            return self.dark();
+        }
+
+        #[cfg(all(target_arch = "wasm32", not(feature = "hosted-page")))]
+        return web::dark_changed().await;
+
+        #[cfg(windows)]
+        {
+            let mut changed = crate::notify::listen("appearance", "dark");
+            if desktop::watch() {
+                changed.changed().await;
+                return self.dark();
+            }
+        }
+
         #[cfg(target_os = "android")]
         {
             // Taken before the plugin exists, whose Kotlin starts watching
@@ -100,6 +131,7 @@ impl SystemAppearance {
                 return self.dark();
             }
         }
+        #[allow(unreachable_code, reason = "The targets that answer have returned.")]
         std::future::pending().await
     }
 
@@ -130,5 +162,151 @@ impl SystemAppearance {
                 Ok(())
             }
         }
+    }
+}
+
+/// `prefers-color-scheme`, which a browser reports correctly.
+#[cfg(all(target_arch = "wasm32", not(feature = "hosted-page")))]
+mod web {
+    const DARK: &str = "return window.matchMedia('(prefers-color-scheme: dark)')";
+
+    pub(super) fn dark() -> Option<bool> {
+        let query = crate::web::run("", DARK, &[]).ok()?;
+        js_sys::Reflect::get(&query, &"matches".into())
+            .ok()?
+            .as_bool()
+    }
+
+    pub(super) async fn dark_changed() -> Option<bool> {
+        let changed = crate::web::settle(
+            "",
+            "return new Promise((resolve) => {
+               window.matchMedia('(prefers-color-scheme: dark)')
+                 .addEventListener('change', (event) => resolve(event.matches), { once: true });
+             });",
+            &[],
+        )
+        .await;
+        match changed {
+            Ok(matches) => matches.as_bool(),
+            // A query that cannot settle never will.
+            Err(_) => std::future::pending().await,
+        }
+    }
+}
+
+/// The desktop's own setting.
+#[cfg(desktop)]
+mod desktop {
+    #[cfg(windows)]
+    const PERSONALIZE: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
+
+    /// `AppsUseLightTheme` is 0 when apps are dark.
+    #[cfg(windows)]
+    pub(super) fn dark() -> Option<bool> {
+        use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+        use windows::core::HSTRING;
+
+        let mut value: u32 = 0;
+        let mut size = std::mem::size_of::<u32>() as u32;
+        // SAFETY: the buffer is a u32 and `size` says so; the strings outlive
+        // the call.
+        let status = unsafe {
+            RegGetValueW(
+                HKEY_CURRENT_USER,
+                &HSTRING::from(PERSONALIZE),
+                &HSTRING::from("AppsUseLightTheme"),
+                RRF_RT_REG_DWORD,
+                None,
+                Some((&raw mut value).cast()),
+                Some(&raw mut size),
+            )
+        };
+        status.is_ok().then_some(value == 0)
+    }
+
+    /// One thread for the life of the process, waiting on the registry key
+    /// and waking `("appearance", "dark")` when the setting flips. `false` if
+    /// it could not start.
+    #[cfg(windows)]
+    pub(super) fn watch() -> bool {
+        use std::sync::OnceLock;
+
+        static WATCHING: OnceLock<bool> = OnceLock::new();
+        *WATCHING.get_or_init(|| {
+            std::thread::Builder::new()
+                .name("g3-appearance".into())
+                .spawn(|| {
+                    use windows::Win32::System::Registry::{
+                        HKEY, HKEY_CURRENT_USER, KEY_NOTIFY, REG_NOTIFY_CHANGE_LAST_SET,
+                        RegCloseKey, RegNotifyChangeKeyValue, RegOpenKeyExW,
+                    };
+                    use windows::core::HSTRING;
+
+                    let mut key = HKEY::default();
+                    // SAFETY: `key` receives the opened handle, closed below.
+                    let opened = unsafe {
+                        RegOpenKeyExW(
+                            HKEY_CURRENT_USER,
+                            &HSTRING::from(PERSONALIZE),
+                            None,
+                            KEY_NOTIFY,
+                            &raw mut key,
+                        )
+                    };
+                    if opened.is_err() {
+                        return;
+                    }
+                    let mut last = dark();
+                    loop {
+                        // SAFETY: `key` is open; a synchronous wait blocks this
+                        // thread only, until a value under the key changes.
+                        let waited = unsafe {
+                            RegNotifyChangeKeyValue(
+                                key,
+                                false,
+                                REG_NOTIFY_CHANGE_LAST_SET,
+                                None,
+                                false,
+                            )
+                        };
+                        if waited.is_err() {
+                            break;
+                        }
+                        let now = dark();
+                        if now != last {
+                            last = now;
+                            crate::notify::wake("appearance", "dark");
+                        }
+                    }
+                    // SAFETY: opened above, not used after.
+                    unsafe {
+                        let _ = RegCloseKey(key);
+                    }
+                })
+                .is_ok()
+        })
+    }
+
+    /// `AppleInterfaceStyle` is `Dark` in dark mode and missing in light.
+    #[cfg(target_os = "macos")]
+    pub(super) fn dark() -> Option<bool> {
+        let output = std::process::Command::new("defaults")
+            .args(["read", "-g", "AppleInterfaceStyle"])
+            .output()
+            .ok()?;
+        Some(output.status.success() && String::from_utf8_lossy(&output.stdout).trim() == "Dark")
+    }
+
+    /// GNOME's `color-scheme` (`'prefer-dark'`), which the freedesktop
+    /// settings portal also reports from.
+    #[cfg(not(any(windows, target_os = "macos")))]
+    pub(super) fn dark() -> Option<bool> {
+        let output = std::process::Command::new("gsettings")
+            .args(["get", "org.gnome.desktop.interface", "color-scheme"])
+            .output()
+            .ok()
+            .filter(|output| output.status.success())?;
+        Some(String::from_utf8_lossy(&output.stdout).contains("prefer-dark"))
     }
 }

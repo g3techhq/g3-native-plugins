@@ -47,6 +47,13 @@ impl SafeArea {
         Self
     }
 
+    /// Whether the plugin has anything to do: Android only, whose WebView reports
+    /// `env(safe-area-inset-*)` as 0. iOS and browsers report `env()`
+    /// correctly, so there nothing is needed and the calls do nothing.
+    pub const fn is_supported(&self) -> bool {
+        cfg!(target_os = "android")
+    }
+
     /// Starts publishing the insets, now and whenever they change (rotation,
     /// a cutout, the bars hidden or shown). Safe to call again: the page gets
     /// the current values, which is what a reloaded page needs.

@@ -6,14 +6,46 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+Plugins aim to run everywhere from one call site, with no `cfg` in the app.
+
 ### Added
 
+- `geolocation` in a browser: the Geolocation API and the Permissions API
+  behind the same calls. `request_permissions` asks for a position, which is
+  the only prompt a browser has, and reports the answer.
+- `camera-microphone` in a browser: the Permissions API for the state, and
+  `getUserMedia` (stopped at once) to prompt. `open_settings` answers `Err`
+  there, since a site has no settings page to open. On desktop every state
+  reads `Granted`, because the WebView asks for itself when the page starts
+  capture, so the same code goes straight on to the stream.
+- `appearance` in a browser and on desktop: `dark()` answers from
+  `prefers-color-scheme`, Windows' `AppsUseLightTheme`, macOS's
+  `AppleInterfaceStyle`, or GNOME's `color-scheme`. `dark_changed()` follows
+  changes in a browser, a hosted page, and on Windows (a registry change
+  notification on one thread, no polling). iOS still answers `None`.
+- `media` in a browser: the Media Session API fills the system's media
+  controls from the same `data-*` attributes and drives the same player,
+  `enter_picture_in_picture` asks the browser's picture-in-picture, and the
+  page gets the same `g3mediapictureinpicturechange` event.
+  `set_orientation` and `set_system_bars_hidden` use Screen Orientation and
+  fullscreen.
+- `is_supported()` on every plugin handle, so an app can hide what a
+  platform lacks without checking the target.
+- `auth`: `GoogleClientIds`, the web and iOS client ids in one value.
+  `sign_in_with_google` and `sign_in_with_google_nonce` take
+  `impl Into<GoogleClientIds>` and use the id for the platform they run on; a
+  plain `&str` still works as before. A hosted page sends both to its host.
 - `appearance`: `SystemAppearance::dark_changed()`, an `async fn` that
   answers when Android switches between light and dark. The manifest `dx`
   generates handles `uiMode` itself, so a theme change no longer restarts the
   app, and a value read at startup went stale with no way to follow it. The
-  module docs said the opposite; they are corrected. Never resolves off
-  Android, where the page's own media query already follows the system.
+  module docs said the opposite; they are corrected.
+
+### Changed
+
+- The README's examples and the support matrix no longer use `cfg`: every
+  handle and call already existed on every target, the server included. The
+  matrix gains a desktop column.
 
 ### Fixed
 
