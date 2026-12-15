@@ -30,6 +30,11 @@ const MEDIA_PLUGIN_CLASS: &str = "dev.dioxus.g3_native_plugins.media.MediaPlugin
 /// routes the resulting controls back into the same player element, so one call
 /// site drives both.
 ///
+/// On iOS, WebKit still pauses an inline `<video>` with sound as the app leaves
+/// the foreground; only picture-in-picture keeps it playing. The lock screen
+/// shows WebKit's own Now Playing entry, which the plugin fills through the
+/// page's Media Session from the player's `data-*` attributes.
+///
 /// The web and desktop builds are inert, so callers need no cfg of their own.
 /// In a hosted page, every call goes to the host's media session.
 ///

@@ -54,7 +54,7 @@ platform shows up as nothing happening at runtime, not as a compile error.
 | `in-app-purchases` | yes | iOS only | n/a | Products, purchases, subscriptions, and restore. Play Billing and StoreKit 2. |
 | `safe-area` | yes | inert: use `env()` | inert: use `env()` | The status bar, cutout and gesture-bar insets of an edge-to-edge page, as CSS variables g3-ui reads; and hiding the system bars. Started by the provider. The variables are set only on Android; iOS and browsers leave them unset and report `env(safe-area-inset-*)` correctly. |
 | `storage` | yes | yes | yes\* | Key-value storage. Keystore AES-GCM / Keychain; on Windows and macOS, AES-GCM in a file under a key Credential Manager or the Keychain keeps. Linux reports an error. \*Web is `localStorage` and **not** encrypted. |
-| `media` | yes | iOS only | no | Background playback, lock-screen controls, and Now Playing metadata. |
+| `media` | yes | iOS only | no | Background playback, lock-screen controls, and Now Playing metadata. On iOS a `<video>` plays on after the app leaves the foreground only in picture-in-picture. |
 | `notifications` | yes | iOS only | no | Local notifications: now or scheduled, buttons and replies, Android channels. |
 | `foreground-service` | yes | no | no | An ongoing notification whose foreground service keeps the app running, so its buttons work from the background. Turns on `notifications`. |
 | `push-notifications` | yes | iOS only | no | Remote push: FCM on Android, APNs on iOS. Turns on `notifications`. |
@@ -945,12 +945,14 @@ give the system controls their text and picture:
 </div>
 ```
 
-What the plugins tell the page, both platforms alike:
+What the plugins tell the page:
 
-- `window` gets `g3mediaplaybackresume` when the app comes back to the
-  foreground, so a page can resume a player the system paused, and
+- On Android, `window` gets `g3mediaplaybackresume` when the app comes back
+  to the foreground, so a page can resume a player the system paused, and
   `g3mediapictureinpicturechange` (`detail.active`) as picture-in-picture
-  starts and ends. On Android `<html data-android-pip>` is set for the
+  starts and ends. iOS sends neither: WebKit resumes a player it paused on
+  its own, and the `<video>`'s `webkitpresentationmodechanged` reports
+  picture-in-picture. On Android `<html data-android-pip>` is set for the
   duration (to `"true"`), and the plugin's own stylesheet uses it to draw
   only the `data-g3-media` element, on black, with its video filling the
   picture-in-picture window. What the page hides inside it with
@@ -967,12 +969,19 @@ Android, a WebView built by the Gateway3B fork's `dx` keeps running while
 playback is active; with upstream `dx` the WebView pauses with its Activity,
 and the page resumes on `g3mediaplaybackresume` after a short gap.
 
-Both native implementations keep a WebView `<video>` playing once the app stops
-being frontmost and give it lock-screen controls, by the means each platform
-requires: a foreground service and picture-in-picture actions on Android, a
-`.playback` `AVAudioSession` with `MPNowPlayingInfoCenter` metadata and
-`MPRemoteCommandCenter` commands on iOS. Controls on either platform drive the
-same player element through the same script.
+Both native implementations give the player system controls and keep it
+alive in the background as far as the platform lets them: a foreground service
+and picture-in-picture actions on Android, a `.playback` `AVAudioSession` with
+remote commands and the page's Media Session on iOS. Controls on either
+platform drive the same player element the same way.
+
+On iOS, WebKit itself pauses an inline `<video>` with sound as the app leaves
+the foreground, and resumes it on return; only picture-in-picture (or
+AirPlay) keeps it playing, and no plugin can lift that. What the lock screen
+shows also comes from WebKit, which publishes its own Now Playing entry for the
+WebView: the plugin fills the page's `navigator.mediaSession` from the
+`data-*` attributes above (with the `set_playback_active` title as the
+fallback), and without that the entry carries the page's `<title>`.
 
 Android holds CPU and Wi-Fi wake locks while playback is active, including
 buffering. Pause releases the locks immediately, even while the foreground

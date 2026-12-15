@@ -140,6 +140,7 @@ public class MediaPlugin: NSObject {
                     self.activateAudioSession(true)
                     self.registerRemoteCommands()
                     self.updateNowPlaying()
+                    self.publishMediaSession(title: title)
                 }
             } else if wasActive {
                 MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
@@ -240,6 +241,53 @@ public class MediaPlugin: NSObject {
         const target = Math.max(0, v.currentTime + \(seconds));
         v.currentTime = Number.isFinite(v.duration) ? Math.min(v.duration, target) : target;
         return '\(outcome)'; })()
+        """
+    }
+
+    // MARK: - Media Session
+
+    /// Give WebKit the lock screen's text, picture and controls.
+    ///
+    /// A `<video>` in a `WKWebView` gets a Now Playing entry of WebKit's own,
+    /// published from the WebView's media process. It wins over the app's
+    /// `MPNowPlayingInfoCenter` entry, and without Media Session metadata it
+    /// shows the page's `<title>` with no artwork. So the page's Media Session
+    /// is filled from the same data attributes Android reads (`data-title`,
+    /// `data-artist`, `data-artwork`, and the older `data-channel` and
+    /// `data-thumbnail`), falling back to the title Rust passed. Its handlers
+    /// set `__g3PlaybackIntent` as the remote commands below do, and step ten
+    /// seconds, matching Android.
+    private func publishMediaSession(title: String) {
+        guard let webView = Self.findWebView() else { return }
+        webView.evaluateJavaScript(Self.mediaSessionScript(title: title)) { result, _ in
+            NSLog("[MediaPlugin] media session: \(result ?? "no result")")
+        }
+    }
+
+    static func mediaSessionScript(title: String) -> String {
+        let fallback = (try? JSONSerialization.data(withJSONObject: [title]))
+            .flatMap { String(data: $0, encoding: .utf8) } ?? "[\"\"]"
+        return """
+        (() => { if (!('mediaSession' in navigator) || typeof MediaMetadata !== 'function') return 'unsupported';
+        const v = document.querySelector('\(videoSelector)');
+        const s = document.querySelector('[data-g3-media]'); const d = (s && s.dataset) || {};
+        let art = []; const a = d.artwork || d.thumbnail;
+        try { if (a) art = [{ src: new URL(a, location.href).href }]; } catch (e) {}
+        navigator.mediaSession.metadata = new MediaMetadata({ title: d.title || \(fallback)[0],
+          artist: d.artist || d.channel || '', artwork: art });
+        if (!window.__g3MediaSessionHandlers) {
+          window.__g3MediaSessionHandlers = true;
+          const player = () => document.querySelector('\(videoSelector)');
+          const step = (by) => { const p = player(); if (!p) return;
+            const target = Math.max(0, p.currentTime + by);
+            p.currentTime = Number.isFinite(p.duration) ? Math.min(p.duration, target) : target; };
+          const on = (action, handler) => { try { navigator.mediaSession.setActionHandler(action, handler); } catch (e) {} };
+          on('play', () => { const p = player(); if (p) { p.__g3PlaybackIntent = true; p.play().catch(() => {}); } });
+          on('pause', () => { const p = player(); if (p) { p.__g3PlaybackIntent = false; p.pause(); } });
+          on('seekbackward', (e) => step(-((e && e.seekOffset) || \(Int(skipInterval)))));
+          on('seekforward', (e) => step((e && e.seekOffset) || \(Int(skipInterval))));
+        }
+        return v ? 'set' : 'set, no player yet'; })()
         """
     }
 

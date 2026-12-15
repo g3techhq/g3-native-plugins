@@ -17,6 +17,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `media`: the iOS lock screen showed the page's `<title>` with no artist
+  or artwork. WebKit publishes its own Now Playing entry for the WebView,
+  which wins over the app's, so the plugin now fills the page's Media Session
+  from `data-title`, `data-artist` and `data-artwork` (the title passed to
+  `set_playback_active` as the fallback), with play, pause and ten-second skip
+  handlers that set `__g3PlaybackIntent`. The README no longer claims an inline
+  `<video>` plays on in the background on iOS: WebKit pauses it as the app
+  leaves the foreground, and only picture-in-picture keeps it playing. It also
+  said iOS sends `g3mediaplaybackresume` and `g3mediapictureinpicturechange`;
+  only Android does.
+
 - `media`: Android picture-in-picture showed the whole page scaled down
   instead of the video. While `<html data-android-pip>` is set, the plugin's
   own stylesheet now draws only the `data-g3-media` element, on black, with

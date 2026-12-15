@@ -1065,6 +1065,17 @@ mod tests {
         // The player is whatever the page marks, never one app's element.
         assert!(swift.contains("[data-g3-media] video, video[data-g3-media]"));
         assert!(!swift.to_lowercase().contains("tawny"));
+        // WebKit's own Now Playing entry wins on the lock screen, so the
+        // metadata goes through the page's Media Session, from the same data
+        // attributes Android reads.
+        assert!(swift.contains("self.publishMediaSession(title: title)"));
+        assert!(swift.contains("navigator.mediaSession.metadata = new MediaMetadata"));
+        assert!(swift.contains("d.title ||"));
+        assert!(swift.contains("artist: d.artist || d.channel || ''"));
+        assert!(swift.contains("const a = d.artwork || d.thumbnail"));
+        for action in ["'play'", "'pause'", "'seekbackward'", "'seekforward'"] {
+            assert!(swift.contains(&format!("on({action},")), "{action} handler");
+        }
     }
 
     #[test]
