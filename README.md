@@ -99,19 +99,12 @@ Enable only the plugins your app uses:
 
 ```toml
 [dependencies]
-g3-native-plugins = { version = "0.4", features = ["clipboard", "auth", "external-url"] }
-```
-
-`main` builds against Dioxus `=0.8.0-alpha.4`. Nothing from it is on
-crates.io yet: the 0.4 releases there stay on Dioxus 0.7.9. Take it from git:
-
-```toml
-[dependencies]
 dioxus = "=0.8.0-alpha.4"
-g3-native-plugins = { git = "https://github.com/g3techhq/g3-native-plugins", branch = "main", features = ["clipboard", "auth", "external-url"] }
+g3-native-plugins = { version = "0.5", features = ["clipboard", "auth", "external-url"] }
 ```
 
-That works with upstream Dioxus 0.8.0-alpha.4 and its `dx`, with three
+0.5 builds against Dioxus `=0.8.0-alpha.4`; the 0.4 releases are for Dioxus
+0.7.9. That works with upstream Dioxus 0.8.0-alpha.4 and its `dx`, with three
 exceptions that need the [Gateway3B fork](https://github.com/Gateway3B/dioxus)
 (upstream `main` plus the g3 commits):
 
@@ -1180,7 +1173,7 @@ for an app without it.
 ```toml
 # A sideloaded Android build: add `updater-install`, which lets it install
 # the APK. A Play build leaves it off and never declares that permission.
-g3-native-plugins = { version = "0.4", features = ["updater", "updater-install"] }
+g3-native-plugins = { version = "0.5", features = ["updater", "updater-install"] }
 ```
 
 ```rust,ignore

@@ -126,8 +126,9 @@ If you could not do one of these, say which and why.
 
 - Releases publish from `publish-crate.yml` (crates.io trusted publishing).
   Do not run `cargo publish` by hand, and do not release without the
-  maintainer's go-ahead. Nothing is published from the fork-based `main`
-  until Dioxus 0.8.0 is on crates.io.
+  maintainer's go-ahead. A release must build with upstream Dioxus from
+  crates.io, with no `[patch]`; only what the README lists as needing the fork
+  may depend on it.
 - Commits follow Conventional Commits; lefthook checks them.
 
 ## Where to look
