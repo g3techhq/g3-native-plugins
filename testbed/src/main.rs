@@ -23,7 +23,7 @@ mod style;
 
 use dioxus::prelude::*;
 use g3_native_plugins::{
-    NativePlugins, NativePluginsProvider, NotificationEvent, Notifications, PushEvent,
+    DeepLinks, NativePlugins, NativePluginsProvider, NotificationEvent, Notifications, PushEvent,
     PushNotifications, Updater, UpdaterConfig, UpdaterState,
 };
 use report::Reporter;
@@ -38,7 +38,9 @@ const UPDATER_TEST_KEY: &str = "RWQBI0VniavN7wOhB7/zzhC+HXDdGOdLwJln5NYwm6UNXx3c
 fn main() {
     dioxus::logger::initialize_default();
     // Before launch, where they belong: a notification tap that starts the
-    // app is delivered during launch.
+    // app is delivered during launch, and on iOS a cold-start link only
+    // reaches a scene that connects after `prepare` has run.
+    let _ = DeepLinks::new().prepare();
     let _ = Notifications::new().prepare();
     let _ = PushNotifications::new().prepare();
     let _ = Updater::new().configure(
