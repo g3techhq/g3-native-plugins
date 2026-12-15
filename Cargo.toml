@@ -1,6 +1,6 @@
 [package]
 name = "g3-native-plugins"
-version = "0.5.1"
+version = "0.6.0"
 
 edition = "2024"
 description = "Dioxus plugins for mobile permissions, auth, storage, purchases, media, notifications, self-updates, deep links, and platform integration."
@@ -76,6 +76,33 @@ zip = { version = "2.4", optional = true, default-features = false, features = [
 
 # The key-value store on Windows, macOS and Linux: values in a file, AES-256-GCM
 # under a key the system keeps (Credential Manager, Keychain, Secret Service).
+# Installed app info on macOS: the `.app`'s Info.plist. The appearance watcher:
+# the distributed notification macOS posts when dark mode flips, through the
+# objc2 crates tao and wry already bring.
+[target.'cfg(target_os = "macos")'.dependencies]
+plist = { version = "1.7", optional = true, default-features = false }
+block2 = { version = "0.6", optional = true }
+objc2 = { version = "0.6", optional = true }
+objc2-core-location = { version = "0.3", optional = true, default-features = false, features = [
+    "std",
+    "CLLocation",
+    "CLLocationManager",
+    "CLLocationManagerDelegate",
+] }
+objc2-foundation = { version = "0.3", optional = true, default-features = false, features = [
+    "std",
+    "block2",
+    "NSAppleEventDescriptor",
+    "NSAppleEventManager",
+    "NSArray",
+    "NSDate",
+    "NSDistributedNotificationCenter",
+    "NSError",
+    "NSNotification",
+    "NSOperation",
+    "NSString",
+] }
+
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 aes-gcm = { version = "0.10", optional = true }
 dirs = { version = "6", optional = true }
@@ -88,6 +115,9 @@ keyring = { version = "3", optional = true, features = ["apple-native", "windows
 aes-gcm = { version = "0.10", optional = true }
 dirs = { version = "6", optional = true }
 keyring = { version = "3", optional = true, features = ["async-secret-service", "async-io", "crypto-rust"] }
+# Location on Linux: GeoClue2 on the system bus, through the zbus notify-rust
+# already brings.
+zbus = { version = "6", optional = true }
 
 # The desktop clipboard: every target build.rs calls `desktop`. Text only, so
 # none of its image support and the image crates that come with it.
@@ -102,6 +132,7 @@ windows = { version = "0.62", optional = true, features = [
     "ApplicationModel_DataTransfer",
     "Devices_Geolocation",
     "Foundation",
+    "Win32_Storage_FileSystem",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_System_Registry",
     "Win32_UI_Shell",
@@ -113,16 +144,16 @@ windows = { version = "0.62", features = ["Win32_Graphics_Gdi", "Win32_System_Co
 
 [features]
 default = []
-app-info = []
-appearance = ["dep:wasm-bindgen-futures", "dep:windows"]
+app-info = ["dep:windows", "dep:plist"]
+appearance = ["dep:wasm-bindgen-futures", "dep:windows", "dep:block2", "dep:objc2-foundation"]
 back-button = []
-deep-links = ["dep:interprocess", "dep:windows", "dep:dirs"]
+deep-links = ["dep:interprocess", "dep:windows", "dep:dirs", "dep:block2", "dep:objc2", "dep:objc2-foundation"]
 # wasm-bindgen-futures awaits the browser's clipboard and share promises.
 clipboard = ["dep:arboard", "dep:windows", "dep:wasm-bindgen-futures"]
 auth = []
 camera-microphone = ["dep:wasm-bindgen-futures"]
 external-url = []
-geolocation = ["dep:wasm-bindgen-futures", "dep:windows"]
+geolocation = ["dep:wasm-bindgen-futures", "dep:windows", "dep:block2", "dep:objc2", "dep:objc2-core-location", "dep:objc2-foundation", "dep:zbus", "dep:futures-util"]
 in-app-purchases = []
 media = ["dep:wasm-bindgen-futures", "dioxus/document"]
 notifications = ["dep:notify-rust", "dep:wasm-bindgen-futures"]

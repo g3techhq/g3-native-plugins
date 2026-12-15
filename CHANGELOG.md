@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-15
+
 Plugins aim to run everywhere from one call site, with no `cfg` in the app.
 
 ### Added
@@ -18,11 +20,14 @@ Plugins aim to run everywhere from one call site, with no `cfg` in the app.
   there, since a site has no settings page to open. On desktop every state
   reads `Granted`, because the WebView asks for itself when the page starts
   capture, so the same code goes straight on to the stream.
-- `appearance` in a browser and on desktop: `dark()` answers from
-  `prefers-color-scheme`, Windows' `AppsUseLightTheme`, macOS's
-  `AppleInterfaceStyle`, or GNOME's `color-scheme`. `dark_changed()` follows
-  changes in a browser, a hosted page, and on Windows (a registry change
-  notification on one thread, no polling). iOS still answers `None`.
+- `appearance` everywhere: `dark()` answers from iOS's scene interface style,
+  `prefers-color-scheme` in a browser, Windows' `AppsUseLightTheme`, macOS's
+  `AppleInterfaceStyle`, or GNOME's `color-scheme`, so it no longer answers
+  `None` on iOS. `dark_changed()` follows changes on iOS (a trait change in
+  the key window), in a browser, a hosted page, on Windows (a registry change
+  notification on one thread), macOS (the system's
+  `AppleInterfaceThemeChangedNotification`) and Linux (`gsettings monitor`).
+  None of them polls. The iOS and macOS parts were type-checked, not run.
 - `media` in a browser: the Media Session API fills the system's media
   controls from the same `data-*` attributes and drives the same player,
   `enter_picture_in_picture` asks the browser's picture-in-picture, and the
@@ -35,8 +40,14 @@ Plugins aim to run everywhere from one call site, with no `cfg` in the app.
   service through `notify-rust`, with buttons. A click comes back through
   `next_event()` as the same `tap` action. Off mobile a schedule is a timer
   the app keeps, so it fires only while the app runs.
-- `geolocation` on Windows, through the Windows location service. A refusal
-  names the "Let desktop apps access your location" setting.
+- `geolocation` on desktop. Windows uses its location service, and a
+  refusal names the "Let desktop apps access your location" setting. macOS
+  uses CoreLocation, with a delegate on the main thread's run loop and the
+  usage string `dx` writes from `[permissions] location`. Linux uses GeoClue2
+  over the system D-Bus (zbus, which `notify-rust` already brings); its agent
+  asks the user on the first position request, so `request_permissions`
+  asks for a position there. The macOS and Linux parts were type-checked,
+  not run.
 - `storage` on Linux: the same AES-GCM file as Windows and macOS, under a key
   the Secret Service (GNOME Keyring, KWallet) keeps, reached over D-Bus in
   pure Rust. A session without a Secret Service reports an error, as before.
@@ -49,10 +60,18 @@ Plugins aim to run everywhere from one call site, with no `cfg` in the app.
   local socket, then exits. `DeepLinks::register_schemes` registers the app
   as the scheme's handler (the per-user registry, or a `.desktop` entry);
   elsewhere it does nothing.
+- `deep-links` on macOS: `prepare` handles the `GetURL` Apple Event
+  LaunchServices sends with each link, at launch and while the app runs. It
+  installs the handler again as the app finishes launching, since AppKit
+  points the event at its own handler then. Type-checked, not run.
 - `push-notifications` in a browser: Web Push, with a service worker this
   crate ships as a `dx` asset. `set_web_push_key` takes the app's VAPID public
   key; the token is the `PushSubscription` JSON; pushes arrive as
   `PushEvent::Message`, clicks as `PushEvent::Opened`.
+- `app-info` on desktop: macOS reads the `.app`'s `Info.plist`, Windows the
+  version resource `dx bundle` writes into the executable (`ProductVersion`,
+  `FileVersion`, and the executable's name as the identifier), Linux a snap's
+  `SNAP_*` variables. An unbundled build answers `None`, as a web page does.
 - `is_supported()` on every plugin handle, so an app can hide what a
   platform lacks without checking the target.
 - `auth`: `GoogleClientIds`, the web and iOS client ids in one value.
@@ -70,7 +89,7 @@ Plugins aim to run everywhere from one call site, with no `cfg` in the app.
 - **Breaking:** `PushService` gains `WebPush`, and is `#[non_exhaustive]` so
   a later service is not breaking again. A `match` on it needs a `_` arm.
 - `deep-links`: `next_link` waits forever where nothing delivers links (a
-  browser, macOS); the docs said it answered `Err`.
+  browser); the docs said it answered `Err`.
 - The README points browser and desktop sign-in to g3-auth's `GoogleSignIn`
   and `AppleSignIn`, which run a server redirect there; this plugin's
   sign-in calls stay Android and iOS (and a hosted page's host).
@@ -79,6 +98,10 @@ Plugins aim to run everywhere from one call site, with no `cfg` in the app.
   matrix gains a desktop column.
 
 ### Fixed
+
+- The README's and docs' `spawn` examples did not compile: `spawn` takes a
+  future that returns `()`, and they returned a `Result` to use `?`. They now
+  run the fallible part in an inner `async` block and log its error.
 
 - `media`: the iOS lock screen showed the page's `<title>` with no artist
   or artwork. WebKit publishes its own Now Playing entry for the WebView,

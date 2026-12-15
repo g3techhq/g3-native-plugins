@@ -448,6 +448,19 @@ mod tests {
         );
         assert!(kotlin.contains("activity.application.registerComponentCallbacks"));
         assert!(kotlin.contains("notify(\"dark\")"));
+
+        // iOS answers from the scene's interface style, and wakes the same
+        // `("appearance", "dark")` waiter when it flips.
+        let swift = include_str!("ios/Sources/AppearancePlugin.swift");
+        assert!(
+            source.contains("pub fn isDarkFromRust(this: &AppearancePlugin) -> Option<String>;")
+        );
+        assert!(source.contains("setNotifyFromRust(&created, crate::notify::swift_address())"));
+        assert!(swift.contains("@objc(AppearancePlugin)"));
+        assert!(swift.contains("public func isDarkFromRust() -> String?"));
+        assert!(swift.contains("public func setNotifyFromRust(_ address: UInt64)"));
+        assert!(swift.contains("RustNotify.send(\"appearance\", \"dark\")"));
+        assert!(source.contains("crate::notify::listen(\"appearance\", \"dark\")"));
     }
 
     /// Every call a hosted page forwards has a handler on the host, under the
@@ -1310,12 +1323,13 @@ mod tests {
             .filter_map(|line| line.trim().strip_prefix("Plugin(token: \""))
             .map(|line| line.split('"').next().expect("a quoted token"))
             .collect();
-        assert_eq!(build_tokens.len(), 14);
+        assert_eq!(build_tokens.len(), 15);
         assert_eq!(build_tokens, manifest_tokens);
 
         // Every Swift file belongs to exactly one plugin.
         for swift in [
             "AppInfoPlugin.swift",
+            "AppearancePlugin.swift",
             "AuthPlugin.swift",
             "BackButtonPlugin.swift",
             "CameraMicrophonePlugin.swift",
@@ -1348,7 +1362,7 @@ mod tests {
             .count();
         // Plus RustNotify.swift, which every build holds.
         assert_eq!(
-            on_disk, 17,
+            on_disk, 18,
             "a new Swift file needs a plugin in Package.swift"
         );
         assert!(manifest.contains("let commonSources = [\"RustNotify.swift\"]"));

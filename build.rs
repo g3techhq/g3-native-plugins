@@ -24,6 +24,7 @@ use std::{env, fs, path::Path};
 /// the order the product name lists them.
 const SWIFT_PLUGINS: &[(&str, &str)] = &[
     ("app-info", "AppInfo"),
+    ("appearance", "Appearance"),
     ("auth", "Auth"),
     ("back-button", "BackButton"),
     ("camera-microphone", "CameraMicrophone"),

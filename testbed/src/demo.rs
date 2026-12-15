@@ -271,8 +271,8 @@ fn Shell() -> Element {
         }
     });
 
-    // iOS answers `None`: the WebView's own media query already follows
-    // the system there, so the page goes by that.
+    // `None` only where the system did not answer: then the page goes by
+    // the WebView's own media query.
     let theme = match dark() {
         Some(true) => "demo dark",
         Some(false) => "demo light",

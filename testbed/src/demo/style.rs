@@ -1,7 +1,7 @@
 //! The demo screens' stylesheet. Light and dark follow `appearance.dark()`
 //! through the `.light` / `.dark` class, not the WebView's media query.
-//! Where `dark()` answers `None` (iOS), `.system` follows the media query,
-//! which is right there.
+//! Where `dark()` answers `None` (the system did not say), `.system` follows
+//! the media query instead.
 
 pub const STYLE: &str = r#"
 .demo.light, .demo.system {

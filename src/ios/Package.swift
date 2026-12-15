@@ -35,6 +35,7 @@ struct Plugin {
 
 let plugins: [Plugin] = [
     Plugin(token: "AppInfo", sources: ["AppInfoPlugin.swift"], frameworks: ["Foundation"]),
+    Plugin(token: "Appearance", sources: ["AppearancePlugin.swift"], frameworks: ["UIKit"]),
     Plugin(token: "Auth", sources: ["AuthPlugin.swift"], frameworks: ["AuthenticationServices", "UIKit"]),
     Plugin(token: "BackButton", sources: ["BackButtonPlugin.swift"], frameworks: ["UIKit", "WebKit"]),
     Plugin(token: "CameraMicrophone", sources: ["CameraMicrophonePlugin.swift"], frameworks: ["AVFoundation", "UIKit"]),

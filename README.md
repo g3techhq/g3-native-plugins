@@ -83,15 +83,15 @@ if geolocation.is_supported() {
 
 | Feature | Android | iOS | Web | Desktop | Notes |
 | --- | --- | --- | --- | --- | --- |
-| `app-info` | yes | yes | no | no | Installed package identifier, version and native build. `None` where there is none. No provider is needed. |
-| `appearance` | yes | `None` | yes | yes | The system's dark-mode setting (`dark()`), which an Android WebView reports wrongly, and the system-bar icon color for an edge-to-edge page. A browser answers from `prefers-color-scheme`; Windows, macOS and GNOME from their own settings. `dark_changed()` follows changes on Android, Windows and the web. iOS answers `None`: its WebView already reports the theme to the page. |
+| `app-info` | yes | yes | `None` | yes\* | Installed package identifier, version and native build. No provider is needed. \*macOS reads the `.app`'s `Info.plist`, Windows the version resource `dx bundle` writes into the executable, Linux a snap's; `None` outside a bundle (`cargo run`), and on Linux outside a Snap. A web page has nothing installed: `None`. |
+| `appearance` | yes | yes | yes | yes | The system's dark-mode setting (`dark()`), which an Android WebView reports wrongly, and the system-bar icon color for an edge-to-edge page. iOS answers from the scene's interface style, a browser from `prefers-color-scheme`, Windows, macOS and GNOME from their own settings. `dark_changed()` follows changes everywhere; on Linux it needs `gsettings` (GNOME and most GTK desktops). |
 | `camera-microphone` | yes | yes | yes | allowed | Permission state and prompting around `getUserMedia`, and the Settings escape hatch. Not a capture API. A browser reads the Permissions API and prompts through `getUserMedia`; desktop WebViews ask for themselves, so there it reports `Granted`. |
 | `clipboard` | yes | yes | yes | yes | Copy plus a share sheet. Windows opens its own Share sheet; macOS and Linux have none here, so `share` copies. `has_share_sheet()` says which happened. On the web a refusal (no permission, no user gesture, a dismissed sheet) is an `Err`. |
 | `auth` | yes | yes | g3-auth | g3-auth | Google and Apple, each optionally bound to a server nonce. `GoogleClientIds` carries the web and iOS client ids, and the plugin uses the right one. Android: Google through Credential Manager; Apple's web sign-in in a Custom Tab, handed back by an App Link (`sign_in_with_apple_in_browser`). iOS: the Sign in with Apple sheet; Google in `ASWebAuthenticationSession` (authorization code + PKCE), never the app's WebView. In a browser, sign-in is a redirect through the app's server, which g3-auth's `GoogleSignIn` and `AppleSignIn` run on every platform; this plugin's calls answer `Err` there. |
 | `external-url` | yes | yes | yes | yes | Opens the system browser, or the app for the URL's scheme. Windows, macOS and Linux use the desktop's own handler, and refuse paths and `file:` URLs. The web opens a new tab. |
-| `geolocation` | yes | yes | yes | Windows | Permission prompt and an awaited position fix. A browser uses the Geolocation API (HTTPS only); Windows its location service, under "Let desktop apps access your location". macOS and Linux not yet. |
+| `geolocation` | yes | yes | yes | yes | Permission prompt and an awaited position fix. A browser uses the Geolocation API (HTTPS only); Windows its location service, under "Let desktop apps access your location"; macOS CoreLocation (`dx` writes the usage string from `[permissions] location`); Linux GeoClue2, whose agent asks on the first position request, so there `request_permissions` asks for a position. |
 | `back-button` | yes | yes | browser's | no | The back *event*, whatever raises it: Android's system back, an iOS left-edge swipe. A browser keeps its own Back. |
-| `deep-links` | yes | yes | router's | Windows, Linux | Receives the URL a universal link, App Link, or custom scheme opened the app with, through an awaited `next_link()`. In a browser the router already has the URL. On Windows and Linux the OS passes the URL as an argument; a second start hands it to the running app and exits; `register_schemes` registers the app as the handler. macOS not yet. |
+| `deep-links` | yes | yes | router's | yes | Receives the URL a universal link, App Link, or custom scheme opened the app with, through an awaited `next_link()`. In a browser the router already has the URL. On Windows and Linux the OS passes the URL as an argument; a second start hands it to the running app and exits; `register_schemes` registers the app as the handler. macOS sends it as a `GetURL` Apple Event, and the `.app`'s `Info.plist` declares the scheme. |
 | `in-app-purchases` | yes | yes | no store | no store | Products, purchases, subscriptions, and restore. Play Billing and StoreKit 2. |
 | `safe-area` | yes | `env()` | `env()` | n/a | The status bar, cutout and gesture-bar insets of an edge-to-edge page, as CSS variables g3-ui reads; and hiding the system bars. Started by the provider. Only Android needs it; iOS and browsers report `env(safe-area-inset-*)` correctly. |
 | `storage` | yes | yes | yes\* | yes\*\* | Key-value storage. Keystore AES-GCM / Keychain. \*Web is `localStorage` and **not** encrypted. \*\*AES-GCM in a file under a key Credential Manager (Windows), the Keychain (macOS) or the Secret Service (Linux: GNOME Keyring, KWallet) keeps; a Linux session without a Secret Service reports an error. |
@@ -154,18 +154,29 @@ on the host. Not bridged yet: Storage (the page keeps `localStorage`; reach the 
 
 ### Installed app version
 
-Enable `app-info` and call `g3_native_plugins::installed_app_info()` from a mobile
+Enable `app-info` and call `g3_native_plugins::installed_app_info()` from an
 effect or handler. It returns `Result<Option<AppInfo>, String>` with `identifier`,
 `version`, and `build` from the installed package. Keep the build as text: Android
 uses its full `longVersionCode`, while iOS build numbers may have numeric parts.
-Other targets return `Ok(None)`. Use this metadata for store-update checks.
+Use this metadata for store-update checks.
+
+| Platform | `identifier` | `version` | `build` |
+| --- | --- | --- | --- |
+| Android | application ID | `versionName` | `longVersionCode` |
+| iOS, macOS | `CFBundleIdentifier` | `CFBundleShortVersionString` | `CFBundleVersion` |
+| Windows | the executable's name | `ProductVersion` | `FileVersion` |
+| Linux, in a Snap | `SNAP_NAME` | `SNAP_VERSION` | `SNAP_REVISION` |
+
+`dx bundle` fills the macOS and Windows ones from `bundle.version` (or the
+crate's version) and `bundle.file_version`. An unbundled desktop build
+(`cargo run`), a Linux build outside a Snap, and a web page return `Ok(None)`.
 
 Enable only the plugins your app uses:
 
 ```toml
 [dependencies]
 dioxus = "=0.8.0-alpha.4"
-g3-native-plugins = { version = "0.5", features = ["clipboard", "auth", "external-url"] }
+g3-native-plugins = { version = "0.6", features = ["clipboard", "auth", "external-url"] }
 ```
 
 0.5 builds against Dioxus `=0.8.0-alpha.4`; the 0.4 releases are for Dioxus
@@ -235,9 +246,15 @@ use g3_native_plugins::NativePlugins;
 
 let clipboard = use_context::<NativePlugins>().clipboard;
 spawn(async move {
-    clipboard.copy_to_clipboard("Invite copied".to_string()).await?;
-    clipboard.share("Join my game".to_string()).await?;
-    Ok::<_, String>(())
+    let result = async {
+        clipboard.copy_to_clipboard("Invite copied".to_string()).await?;
+        clipboard.share("Join my game".to_string()).await?;
+        Ok::<_, String>(())
+    }
+    .await;
+    if let Err(error) = result {
+        dioxus::logger::tracing::warn!("{error}");
+    }
 });
 ```
 
@@ -255,13 +272,19 @@ Where there is no share sheet (a browser without Web Share, such as desktop Fire
 
 ```rust,ignore
 spawn(async move {
-    if clipboard.has_share_sheet() {
-        clipboard.share(text).await?;
-    } else {
-        clipboard.copy_to_clipboard(link).await?;
-        // say "Link copied"
+    let result = async {
+        if clipboard.has_share_sheet() {
+            clipboard.share(text).await?;
+        } else {
+            clipboard.copy_to_clipboard(link).await?;
+            // say "Link copied"
+        }
+        Ok::<_, String>(())
     }
-    Ok::<_, String>(())
+    .await;
+    if let Err(error) = result {
+        dioxus::logger::tracing::warn!("{error}");
+    }
 });
 ```
 
@@ -387,9 +410,9 @@ app's theme is a light one, which it is in a `dx` build, whatever the phone
 is set to. `dark()` asks the system instead. It answers the same question
 everywhere, so Rust code can read the theme without a target check: from
 `prefers-color-scheme` in a browser, and from the desktop's own setting on
-Windows, macOS and GNOME. Only iOS answers `None`, since its WebView already
-reports the theme to the page. Make the page follow it with `color-scheme`,
-which is what CSS `light-dark()` resolves against:
+Windows, macOS and GNOME, and from the scene's interface style on iOS (whose
+WebView reports it correctly too). Make the page follow it with
+`color-scheme`, which is what CSS `light-dark()` resolves against:
 
 ```rust,ignore
 let appearance = use_context::<NativePlugins>().appearance;
@@ -409,9 +432,10 @@ use_future(move || async move {
 });
 ```
 
-`dark_changed()` answers on Android, Windows, in a browser and in a hosted
-page. On iOS, macOS and Linux it never resolves for now, so the loop simply
-waits; on iOS the page's own media query already follows the system.
+`dark_changed()` answers on Android, iOS, Windows, macOS, in a browser and in
+a hosted page, and on Linux through `gsettings` (GNOME and most GTK
+desktops). Where the system cannot say, it never resolves, so the loop simply
+waits.
 
 On Android 15 the app is drawn edge to edge, so the page sits under the
 status and navigation bars while their icons still follow the Activity's
@@ -617,21 +641,27 @@ use g3_native_plugins::{NativePlugins, PermissionState};
 let capture = use_context::<NativePlugins>().camera_microphone;
 
 spawn(async move {
-    let state = match capture.check_permissions()?.camera {
-        // Ask at a moment you chose, not mid-stream.
-        PermissionState::Prompt | PermissionState::PromptWithRationale => {
-            capture.request_camera().await?.camera
+    let result = async {
+        let state = match capture.check_permissions()?.camera {
+            // Ask at a moment you chose, not mid-stream.
+            PermissionState::Prompt | PermissionState::PromptWithRationale => {
+                capture.request_camera().await?.camera
+            }
+            state => state,
+        };
+        match state {
+            // Neither platform will prompt again. Settings is the only way back.
+            PermissionState::Denied => capture.open_settings()?,
+            PermissionState::Granted => { /* start the stream from JS */ }
+            // Dismissed without an answer.
+            _ => {}
         }
-        state => state,
-    };
-    match state {
-        // Neither platform will prompt again. Settings is the only way back.
-        PermissionState::Denied => capture.open_settings()?,
-        PermissionState::Granted => { /* start the stream from JS */ }
-        // Dismissed without an answer.
-        _ => {}
+        Ok::<_, String>(())
     }
-    Ok::<_, String>(())
+    .await;
+    if let Err(error) = result {
+        dioxus::logger::tracing::warn!("{error}");
+    }
 });
 ```
 
@@ -679,15 +709,21 @@ spawn(async move {
 
 // At the point of sale.
 spawn(async move {
-    let products = store.products(&["pro.monthly".to_string()]).await?;
-    let entitlements = store.purchase(&products[0].id, None).await?;
-    for entitlement in entitlements {
-        // Verify entitlement.purchase_token on your server, then grant.
-        if entitlement.needs_finishing {
-            store.finish(&entitlement.transaction_id, false)?;
+    let result = async {
+        let products = store.products(&["pro.monthly".to_string()]).await?;
+        let entitlements = store.purchase(&products[0].id, None).await?;
+        for entitlement in entitlements {
+            // Verify entitlement.purchase_token on your server, then grant.
+            if entitlement.needs_finishing {
+                store.finish(&entitlement.transaction_id, false)?;
+            }
         }
+        Ok::<_, String>(())
     }
-    Ok::<_, String>(())
+    .await;
+    if let Err(error) = result {
+        dioxus::logger::tracing::warn!("{error}");
+    }
 });
 ```
 
@@ -776,16 +812,22 @@ use g3_native_plugins::{NativePlugins, PermissionState, PositionOptions};
 let geolocation = use_context::<NativePlugins>().geolocation;
 
 spawn(async move {
-    // Resolves once the user has answered the prompt.
-    let permissions = geolocation.request_permissions().await?;
-    if permissions.location == PermissionState::Granted
-        || permissions.coarse_location == PermissionState::Granted
-    {
-        // Resolves with a fix, or an error once `timeout` passes.
-        let position = geolocation.current_position(PositionOptions::default()).await?;
-        println!("{}, {}", position.coords.latitude, position.coords.longitude);
+    let result = async {
+        // Resolves once the user has answered the prompt.
+        let permissions = geolocation.request_permissions().await?;
+        if permissions.location == PermissionState::Granted
+            || permissions.coarse_location == PermissionState::Granted
+        {
+            // Resolves with a fix, or an error once `timeout` passes.
+            let position = geolocation.current_position(PositionOptions::default()).await?;
+            println!("{}, {}", position.coords.latitude, position.coords.longitude);
+        }
+        Ok::<_, String>(())
     }
-    Ok::<_, String>(())
+    .await;
+    if let Err(error) = result {
+        dioxus::logger::tracing::warn!("{error}");
+    }
 });
 ```
 
@@ -817,9 +859,17 @@ there runs on its own rather than replacing the one in flight.
 On Windows the same calls use the Windows location service. Windows does not
 prompt a desktop app: the answer is the "Let desktop apps access your
 location" switch in Settings > Privacy & security > Location, which
-`check_permissions` reads and a refusal names. macOS and Linux have no
-implementation yet: `is_supported()` is `false` there, permissions read
-`Prompt`, and `current_position` answers `Err` at once.
+`check_permissions` reads and a refusal names.
+
+On macOS the calls use CoreLocation, as on iOS. The prompt needs the usage
+string `dx` writes into the `.app`'s `Info.plist` from `[permissions]
+location`, so it works in a bundled app, not from `cargo run`.
+
+On Linux the calls use GeoClue2, which GNOME, KDE and most desktops run. Its
+agent asks the user when an app first wants a position, so there is no prompt
+on its own: `request_permissions` asks for a position, and `check_permissions`
+reads `Prompt` until one was asked for. Without GeoClue, `current_position`
+answers `Err` saying so.
 
 ## Deep Links
 
@@ -908,11 +958,18 @@ deep_links.prepare()?;
 `register_schemes` does nothing on the other platforms, where the build
 declares the schemes, so the same `main` serves all of them.
 
+**macOS** never starts a second copy: it sends the URL to the app as a
+`GetURL` Apple Event, at launch and later, and `prepare()` installs the
+handler for it. Call it in `main`, before `dioxus::launch`, so the link that
+started the app is caught. `dx` declares the schemes from `[deep_links]` in
+the `.app`'s `Info.plist`, so they work once the bundled app is on disk, not
+from `cargo run`.
+
 On the web the browser hands the app its URL directly and the router already
-routes it, and macOS has no delivery yet. On both `is_supported()` is
-`false`, `prepare()` does nothing and `next_link()` waits forever, so the loop
-above waits rather than spins, and callers need no `cfg` of their own. A
-hosted page gets the links its host was opened with.
+routes it. There `is_supported()` is `false`, `prepare()` does nothing and
+`next_link()` waits forever, so the loop above waits rather than spins, and
+callers need no `cfg` of their own. A hosted page gets the links its host was
+opened with.
 
 The iOS implementation hooks the delegates' classes at runtime, because both
 belong to tao, the windowing layer Dioxus runs on, which takes links only to
@@ -1099,19 +1156,25 @@ fn main() {
 let notifications = use_context::<NativePlugins>().notifications;
 
 spawn(async move {
-    if notifications.check_permissions().await? != PermissionState::Granted {
-        // Resolves once the user has answered.
-        notifications.request_permissions().await?;
+    let result = async {
+        if notifications.check_permissions().await? != PermissionState::Granted {
+            // Resolves once the user has answered.
+            notifications.request_permissions().await?;
+        }
+        notifications.show(&Notification::new(1, "Round saved").body("18 holes, 72")).await?;
+        notifications
+            .show(
+                &Notification::new(2, "Tee time in 30 minutes")
+                    .extra("route", "/games/7")
+                    .schedule(Schedule::At { at_ms: tee_time_ms - 1_800_000, allow_while_idle: true }),
+            )
+            .await?;
+        Ok::<_, String>(())
     }
-    notifications.show(&Notification::new(1, "Round saved").body("18 holes, 72")).await?;
-    notifications
-        .show(
-            &Notification::new(2, "Tee time in 30 minutes")
-                .extra("route", "/games/7")
-                .schedule(Schedule::At { at_ms: tee_time_ms - 1_800_000, allow_while_idle: true }),
-        )
-        .await?;
-    Ok::<_, String>(())
+    .await;
+    if let Err(error) = result {
+        dioxus::logger::tracing::warn!("{error}");
+    }
 });
 
 // Taps, button presses and foreground deliveries, as they happen:
@@ -1256,19 +1319,25 @@ let plugins = use_context::<NativePlugins>();
 let (notifications, push) = (plugins.notifications, plugins.push_notifications);
 
 spawn(async move {
-    notifications.request_permissions().await?;
-    // Resolves once APNs or FCM hands the token over, or with the refusal.
-    let token = push.register(Some(&firebase)).await?;
-    /* send token.service + token.token to your server */
-    while let Ok(event) = push.next_event().await {
-        match event {
-            PushEvent::Token(token) => { /* it changed: send it again */ }
-            PushEvent::Message { data, title, body } => { /* arrived in the foreground, or data-only */ }
-            PushEvent::Opened { data, .. } => { /* the user tapped a push */ }
-            PushEvent::RegistrationFailed(error) => { /* also returned by register() */ }
+    let result = async {
+        notifications.request_permissions().await?;
+        // Resolves once APNs or FCM hands the token over, or with the refusal.
+        let token = push.register(Some(&firebase)).await?;
+        /* send token.service + token.token to your server */
+        while let Ok(event) = push.next_event().await {
+            match event {
+                PushEvent::Token(token) => { /* it changed: send it again */ }
+                PushEvent::Message { data, title, body } => { /* arrived in the foreground, or data-only */ }
+                PushEvent::Opened { data, .. } => { /* the user tapped a push */ }
+                PushEvent::RegistrationFailed(error) => { /* also returned by register() */ }
+            }
         }
+        Ok::<_, String>(())
     }
-    Ok::<_, String>(())
+    .await;
+    if let Err(error) = result {
+        dioxus::logger::tracing::warn!("{error}");
+    }
 });
 ```
 
@@ -1344,7 +1413,7 @@ for an app without it.
 ```toml
 # A sideloaded Android build: add `updater-install`, which lets it install
 # the APK. A Play build leaves it off and never declares that permission.
-g3-native-plugins = { version = "0.5", features = ["updater", "updater-install"] }
+g3-native-plugins = { version = "0.6", features = ["updater", "updater-install"] }
 ```
 
 ```rust,ignore

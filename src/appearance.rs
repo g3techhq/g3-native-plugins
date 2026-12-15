@@ -6,8 +6,8 @@
 //! instead (`isLightTheme`), and the Activity `dx` generates uses a light
 //! AppCompat theme, so the page is told "light" whatever the phone is set to.
 //! Asking the system directly is the way round it. Browsers and iOS's
-//! WKWebView already report the real setting, so there this answers `None`
-//! and leaves the page to its own media query.
+//! WKWebView already report the real setting to the page; this answers the
+//! same thing there, so an app asks one way everywhere.
 //!
 //! The manifest `dx` generates lists `uiMode` among the Activity's
 //! `configChanges`, so switching the system theme does not restart the app:
@@ -21,6 +21,18 @@
 #[manganis::ffi("src/android/appearance")]
 unsafe extern "Kotlin" {
     pub type AppearancePlugin;
+}
+
+#[cfg(target_os = "ios")]
+#[manganis::ffi("src/ios")]
+unsafe extern "Swift" {
+    pub type AppearancePlugin;
+
+    /// `"true"` or `"false"`, or nothing before there is a scene to ask.
+    pub fn isDarkFromRust(this: &AppearancePlugin) -> Option<String>;
+
+    /// Hands Swift the function `RustNotify` calls when the setting flips.
+    pub fn setNotifyFromRust(this: &AppearancePlugin, address: u64);
 }
 
 #[cfg(target_os = "android")]
@@ -47,6 +59,20 @@ fn plugin() -> Result<&'static crate::android_bridge::AndroidPlugin, String> {
     PLUGIN.get(|| crate::android_bridge::AndroidPlugin::new(APPEARANCE_CLASS))
 }
 
+#[cfg(target_os = "ios")]
+static PLUGIN: crate::native::Shared<AppearancePlugin> = crate::native::Shared::new();
+
+/// Made on first use; Swift starts watching the interface style as it is made.
+#[cfg(target_os = "ios")]
+fn plugin() -> Result<&'static AppearancePlugin, String> {
+    PLUGIN.get(|| {
+        let created = AppearancePlugin::new()
+            .map_err(|error| format!("Failed to create AppearancePlugin: {error:?}"))?;
+        setNotifyFromRust(&created, crate::notify::swift_address())?;
+        Ok(created)
+    })
+}
+
 impl SystemAppearance {
     /// A handle on the process-wide plugin, which is made on first use. Public
     /// so code outside a component (a `#[host]` function in a hosted app) can
@@ -55,18 +81,17 @@ impl SystemAppearance {
         Self
     }
 
-    /// Whether [`dark`](Self::dark) answers here: everywhere but iOS, whose
-    /// WKWebView already reports the system theme to the page.
+    /// Whether [`dark`](Self::dark) answers here: everywhere.
     pub const fn is_supported(&self) -> bool {
-        !cfg!(target_os = "ios")
+        true
     }
 
     /// Whether the system is in dark mode.
     ///
-    /// Asked of the system on Android (whose WebView misreports it), Windows,
-    /// macOS and Linux (GNOME's `color-scheme`), and of `prefers-color-scheme`
-    /// in a browser. `None` where it cannot be asked: on iOS, where the page's
-    /// own media query is already right, and where the system did not answer.
+    /// Asked of the system on Android (whose WebView misreports it), iOS (the
+    /// foreground scene's interface style), Windows, macOS and Linux (GNOME's
+    /// `color-scheme`), and of `prefers-color-scheme` in a browser. `None`
+    /// where the system did not answer.
     pub fn dark(&self) -> Option<bool> {
         #[cfg(target_os = "android")]
         {
@@ -85,7 +110,10 @@ impl SystemAppearance {
         return desktop::dark();
 
         #[cfg(target_os = "ios")]
-        None
+        {
+            let answer = isDarkFromRust(plugin().ok()?).ok()??;
+            Some(answer == "true")
+        }
     }
 
     /// Waits until the system switches between light and dark, then answers
@@ -98,9 +126,10 @@ impl SystemAppearance {
     /// }
     /// ```
     ///
-    /// Answers on Android, Windows, a hosted page and a browser. Elsewhere
-    /// (iOS, macOS, Linux) it never resolves: on iOS the page's own
-    /// `prefers-color-scheme` already changes with the system.
+    /// Answers on Android, iOS, Windows, macOS, Linux with `gsettings`
+    /// (GNOME and most GTK desktops), a hosted page and a browser. Where the
+    /// system cannot say (a Linux desktop without `gsettings`) it never
+    /// resolves.
     pub async fn dark_changed(&self) -> Option<bool> {
         #[cfg(all(feature = "hosted-page", target_arch = "wasm32"))]
         {
@@ -112,7 +141,7 @@ impl SystemAppearance {
         #[cfg(all(target_arch = "wasm32", not(feature = "hosted-page")))]
         return web::dark_changed().await;
 
-        #[cfg(windows)]
+        #[cfg(desktop)]
         {
             let mut changed = crate::notify::listen("appearance", "dark");
             if desktop::watch() {
@@ -121,10 +150,10 @@ impl SystemAppearance {
             }
         }
 
-        #[cfg(target_os = "android")]
+        #[cfg(any(target_os = "android", target_os = "ios"))]
         {
-            // Taken before the plugin exists, whose Kotlin starts watching
-            // the system configuration as it is made.
+            // Taken before the plugin exists, whose Kotlin or Swift starts
+            // watching the system setting as it is made.
             let mut changed = crate::notify::listen("appearance", "dark");
             if plugin().is_ok() {
                 changed.changed().await;
@@ -298,6 +327,41 @@ mod desktop {
         Some(output.status.success() && String::from_utf8_lossy(&output.stdout).trim() == "Dark")
     }
 
+    /// Wakes `("appearance", "dark")` on the distributed notification macOS
+    /// posts when the appearance changes, delivered on the main queue the
+    /// app's run loop serves. `false` if it could not register.
+    #[cfg(target_os = "macos")]
+    pub(super) fn watch() -> bool {
+        use std::sync::OnceLock;
+
+        static WATCHING: OnceLock<bool> = OnceLock::new();
+        *WATCHING.get_or_init(|| {
+            use block2::RcBlock;
+            use objc2_foundation::{
+                NSDistributedNotificationCenter, NSNotification, NSOperationQueue, NSString,
+            };
+
+            let center = NSDistributedNotificationCenter::defaultCenter();
+            let name = NSString::from_str("AppleInterfaceThemeChangedNotification");
+            let block = RcBlock::new(|_: std::ptr::NonNull<NSNotification>| {
+                crate::notify::wake("appearance", "dark");
+            });
+            // SAFETY: the block only wakes a waiter, from whichever thread
+            // the main queue runs it on.
+            let observer = unsafe {
+                center.addObserverForName_object_queue_usingBlock(
+                    Some(&name),
+                    None,
+                    Some(&NSOperationQueue::mainQueue()),
+                    &block,
+                )
+            };
+            // The centre holds the observer for the life of the process.
+            std::mem::forget(observer);
+            true
+        })
+    }
+
     /// GNOME's `color-scheme` (`'prefer-dark'`), which the freedesktop
     /// settings portal also reports from.
     #[cfg(not(any(windows, target_os = "macos")))]
@@ -308,5 +372,43 @@ mod desktop {
             .ok()
             .filter(|output| output.status.success())?;
         Some(String::from_utf8_lossy(&output.stdout).contains("prefer-dark"))
+    }
+
+    /// One `gsettings monitor` for the life of the process, which prints a
+    /// line each time `color-scheme` changes; a thread blocks on its output
+    /// and wakes `("appearance", "dark")`. `false` without `gsettings`.
+    #[cfg(not(any(windows, target_os = "macos")))]
+    pub(super) fn watch() -> bool {
+        use std::io::{BufRead, BufReader};
+        use std::process::{Command, Stdio};
+        use std::sync::OnceLock;
+
+        static WATCHING: OnceLock<bool> = OnceLock::new();
+        *WATCHING.get_or_init(|| {
+            let Ok(mut monitor) = Command::new("gsettings")
+                .args(["monitor", "org.gnome.desktop.interface", "color-scheme"])
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+            else {
+                return false;
+            };
+            let Some(output) = monitor.stdout.take() else {
+                return false;
+            };
+            std::thread::Builder::new()
+                .name("g3-appearance".into())
+                .spawn(move || {
+                    for line in BufReader::new(output).lines() {
+                        if line.is_err() {
+                            break;
+                        }
+                        crate::notify::wake("appearance", "dark");
+                    }
+                    // The monitor ended (the session went away): reap it.
+                    let _ = monitor.wait();
+                })
+                .is_ok()
+        })
     }
 }

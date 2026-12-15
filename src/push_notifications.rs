@@ -168,17 +168,23 @@ impl WireEvent {
 /// let plugins = use_context::<NativePlugins>();
 /// let (notifications, push) = (plugins.notifications, plugins.push_notifications);
 /// spawn(async move {
-///     notifications.request_permissions().await?;
-///     let token = push.register(Some(&FIREBASE_OPTIONS)).await?;
-///     // Send token.token to the server.
-///     while let Ok(event) = push.next_event().await {
-///         match event {
-///             PushEvent::Token(token) => { /* it changed: send it again */ }
-///             PushEvent::Opened { data, .. } => { /* route on data */ }
-///             _ => {}
+///     let result = async {
+///         notifications.request_permissions().await?;
+///         let token = push.register(Some(&FIREBASE_OPTIONS)).await?;
+///         // Send token.token to the server.
+///         while let Ok(event) = push.next_event().await {
+///             match event {
+///                 PushEvent::Token(token) => { /* it changed: send it again */ }
+///                 PushEvent::Opened { data, .. } => { /* route on data */ }
+///                 _ => {}
+///             }
 ///         }
+///         Ok::<_, String>(())
 ///     }
-///     Ok::<_, String>(())
+///     .await;
+///     if let Err(error) = result {
+///         dioxus::logger::tracing::warn!("{error}");
+///     }
 /// });
 /// ```
 ///

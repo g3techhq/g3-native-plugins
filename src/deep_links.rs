@@ -144,23 +144,24 @@ impl DeepLinks {
     }
 
     /// Whether links reach the app through [`next_link`](Self::next_link):
-    /// Android, iOS, Windows, Linux and a hosted page. In a browser the router
-    /// already has the URL, and macOS has no delivery yet; there `next_link`
-    /// waits forever.
+    /// Android, iOS, Windows, macOS, Linux and a hosted page. In a browser the
+    /// router already has the URL; there `next_link` waits forever.
     pub const fn is_supported(&self) -> bool {
         cfg!(any(
             target_os = "android",
             target_os = "ios",
             windows,
             target_os = "linux",
+            target_os = "macos",
             all(feature = "hosted-page", target_arch = "wasm32")
         ))
     }
 
     /// Tell the desktop to open links with these schemes (`"g3testbed"`) with
     /// this executable: the per-user registry on Windows, a `.desktop` entry
-    /// and `xdg-mime` on Linux. Elsewhere the build already declares them
-    /// (`[deep_links]` in `Dioxus.toml`), and this does nothing. Call it once
+    /// and `xdg-mime` on Linux. Elsewhere (macOS, Android, iOS) the build
+    /// already declares them from `[deep_links]` in `Dioxus.toml`, and this
+    /// does nothing. Call it once
     /// at startup; registering again just points at the current executable.
     pub fn register_schemes(&self, schemes: &[&str]) -> Result<(), String> {
         #[cfg(any(windows, target_os = "linux"))]
@@ -192,6 +193,8 @@ impl DeepLinks {
         }
         #[cfg(any(windows, target_os = "linux"))]
         desktop::prepare()?;
+        #[cfg(target_os = "macos")]
+        macos::prepare()?;
         Ok(())
     }
 
@@ -203,7 +206,7 @@ impl DeepLinks {
     /// run, so the queue fills at all; on iOS that may be too late for a
     /// cold-start link, which is why `prepare` belongs in `main`.
     ///
-    /// Where nothing delivers links (macOS, a plain browser) it waits forever,
+    /// Where nothing delivers links (a plain browser) it waits forever,
     /// so a loop around it waits rather than spins.
     pub async fn next_link(&self) -> Result<String, String> {
         #[cfg(any(target_os = "android", target_os = "ios"))]
@@ -231,17 +234,126 @@ impl DeepLinks {
             crate::notify::next("deep_links", "link", desktop::take).await
         }
 
+        #[cfg(target_os = "macos")]
+        {
+            self.prepare()?;
+            crate::notify::next("deep_links", "link", macos::take).await
+        }
+
         #[cfg(not(any(
             target_os = "android",
             target_os = "ios",
             windows,
             target_os = "linux",
+            target_os = "macos",
             all(feature = "hosted-page", target_arch = "wasm32")
         )))]
-        // No link ever arrives here (the browser routes its own URL, and
-        // macOS has none yet): a stream with nothing in it, rather than an
-        // error a `loop` around it would spin on.
+        // No link ever arrives here (the browser routes its own URL): a
+        // stream with nothing in it, rather than an error a `loop` around it
+        // would spin on.
         std::future::pending().await
+    }
+}
+
+/// macOS: LaunchServices starts the app if it is not running and sends the
+/// URL to it as a `GetURL` Apple Event, at launch or later; a second instance
+/// never starts. The scheme comes from the `.app`'s `Info.plist`, which `dx`
+/// writes from `[deep_links]`.
+#[cfg(all(feature = "deep-links", target_os = "macos"))]
+mod macos {
+    use std::collections::VecDeque;
+    use std::sync::{Mutex, OnceLock, PoisonError};
+
+    use block2::RcBlock;
+    use objc2::rc::Retained;
+    use objc2::runtime::NSObject;
+    use objc2::{AllocAnyThread, define_class, msg_send, sel};
+    use objc2_foundation::{
+        NSAppleEventDescriptor, NSAppleEventManager, NSNotification, NSNotificationCenter,
+        NSOperationQueue, NSString,
+    };
+
+    /// `kInternetEventClass` and `kAEGetURL` are both 'GURL'; the URL is the
+    /// event's direct object, `keyDirectObject` ('----').
+    const GURL: u32 = u32::from_be_bytes(*b"GURL");
+    const DIRECT_OBJECT: u32 = u32::from_be_bytes(*b"----");
+
+    static LINKS: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
+    static PREPARED: OnceLock<()> = OnceLock::new();
+
+    define_class!(
+        #[unsafe(super(NSObject))]
+        #[name = "G3NativePluginsUrlHandler"]
+        struct UrlHandler;
+
+        impl UrlHandler {
+            #[unsafe(method(handleURL:withReply:))]
+            fn handle(&self, event: &NSAppleEventDescriptor, _reply: &NSAppleEventDescriptor) {
+                let url: Option<Retained<NSAppleEventDescriptor>> =
+                    unsafe { msg_send![event, paramDescriptorForKeyword: DIRECT_OBJECT] };
+                if let Some(url) = url.and_then(|url| url.stringValue()) {
+                    LINKS
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .push_back(url.to_string());
+                    crate::notify::wake("deep_links", "link");
+                }
+            }
+        }
+    );
+
+    /// Points `GetURL` at the handler, which lives for the process.
+    fn install() {
+        let this = UrlHandler::alloc().set_ivars(());
+        let handler: Retained<UrlHandler> = unsafe { msg_send![super(this), init] };
+        let manager = NSAppleEventManager::sharedAppleEventManager();
+        let _: () = unsafe {
+            msg_send![
+                &manager,
+                setEventHandler: &*handler,
+                andSelector: sel!(handleURL:withReply:),
+                forEventClass: GURL,
+                andEventID: GURL
+            ]
+        };
+        std::mem::forget(handler);
+    }
+
+    /// Installs the handler now, and again as the app finishes launching:
+    /// AppKit points `GetURL` at its own handler then, and the launch link is
+    /// sent after. Called from `main`, before `dioxus::launch`, it catches the
+    /// link that started the app.
+    pub(super) fn prepare() -> Result<(), String> {
+        if PREPARED.set(()).is_err() {
+            return Ok(());
+        }
+        let queue = NSOperationQueue::mainQueue();
+        let install_block = RcBlock::new(install);
+        // SAFETY: the block runs on the main queue and touches nothing else.
+        unsafe { queue.addOperationWithBlock(&install_block) };
+        let observer = unsafe {
+            NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
+                Some(&NSString::from_str(
+                    "NSApplicationWillFinishLaunchingNotification",
+                )),
+                None,
+                Some(&queue),
+                &RcBlock::new(|_: std::ptr::NonNull<NSNotification>| install()),
+            )
+        };
+        // The centre keeps it for the life of the process.
+        std::mem::forget(observer);
+        if objc2::MainThreadMarker::new().is_some() {
+            install();
+        }
+        Ok(())
+    }
+
+    pub(super) fn take() -> Result<Option<String>, String> {
+        Ok(LINKS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pop_front())
     }
 }
 

@@ -85,18 +85,24 @@ pub struct CapturePermissions {
 /// ```rust,ignore
 /// let capture = use_context::<NativePlugins>().camera_microphone;
 /// spawn(async move {
-///     // Ask before the page calls getUserMedia, so a refusal is not a dead end.
-///     let state = match capture.check_permissions()?.camera {
-///         PermissionState::Prompt | PermissionState::PromptWithRationale => {
-///             capture.request_camera().await?.camera
+///     let result = async {
+///         // Ask before the page calls getUserMedia, so a refusal is not a dead end.
+///         let state = match capture.check_permissions()?.camera {
+///             PermissionState::Prompt | PermissionState::PromptWithRationale => {
+///                 capture.request_camera().await?.camera
+///             }
+///             state => state,
+///         };
+///         if state == PermissionState::Denied {
+///             // Only Settings can undo this.
+///             capture.open_settings()?;
 ///         }
-///         state => state,
-///     };
-///     if state == PermissionState::Denied {
-///         // Only Settings can undo this.
-///         capture.open_settings()?;
+///         Ok::<_, String>(())
 ///     }
-///     Ok::<_, String>(())
+///     .await;
+///     if let Err(error) = result {
+///         dioxus::logger::tracing::warn!("{error}");
+///     }
 /// });
 /// ```
 ///

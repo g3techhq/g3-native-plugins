@@ -254,15 +254,21 @@ pub enum PurchaseState {
 ///
 /// // At the point of sale.
 /// spawn(async move {
-///     let products = store.products(&["pro.monthly".to_string()]).await?;
-///     let entitlements = store.purchase(&products[0].id, None).await?;
-///     for entitlement in entitlements {
-///         // Verify entitlement.purchase_token on your server, then grant.
-///         if entitlement.needs_finishing {
-///             store.finish(&entitlement.transaction_id, false)?;
+///     let result = async {
+///         let products = store.products(&["pro.monthly".to_string()]).await?;
+///         let entitlements = store.purchase(&products[0].id, None).await?;
+///         for entitlement in entitlements {
+///             // Verify entitlement.purchase_token on your server, then grant.
+///             if entitlement.needs_finishing {
+///                 store.finish(&entitlement.transaction_id, false)?;
+///             }
 ///         }
+///         Ok::<_, String>(())
 ///     }
-///     Ok::<_, String>(())
+///     .await;
+///     if let Err(error) = result {
+///         dioxus::logger::tracing::warn!("{error}");
+///     }
 /// });
 /// ```
 ///

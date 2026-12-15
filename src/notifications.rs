@@ -361,11 +361,17 @@ pub struct Action {
 /// ```rust,ignore
 /// let notifications = use_context::<NativePlugins>().notifications;
 /// spawn(async move {
-///     if notifications.check_permissions().await? != PermissionState::Granted {
-///         notifications.request_permissions().await?;
+///     let result = async {
+///         if notifications.check_permissions().await? != PermissionState::Granted {
+///             notifications.request_permissions().await?;
+///         }
+///         notifications.show(&Notification::new(1, "Round saved").body("18 holes, 72")).await?;
+///         Ok::<_, String>(())
 ///     }
-///     notifications.show(&Notification::new(1, "Round saved").body("18 holes, 72")).await?;
-///     Ok::<_, String>(())
+///     .await;
+///     if let Err(error) = result {
+///         dioxus::logger::tracing::warn!("{error}");
+///     }
 /// });
 ///
 /// // Taps, button presses and foreground deliveries, as they happen:

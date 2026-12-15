@@ -43,13 +43,19 @@ unsafe extern "Swift" {
 /// ```rust,ignore
 /// let clipboard = use_context::<NativePlugins>().clipboard;
 /// spawn(async move {
-///     if clipboard.has_share_sheet() {
-///         clipboard.share(text).await?;
-///     } else {
-///         clipboard.copy_to_clipboard(text).await?;
-///         // say "Link copied"
+///     let result = async {
+///         if clipboard.has_share_sheet() {
+///             clipboard.share(text).await?;
+///         } else {
+///             clipboard.copy_to_clipboard(text).await?;
+///             // say "Link copied"
+///         }
+///         Ok::<_, String>(())
 ///     }
-///     Ok::<_, String>(())
+///     .await;
+///     if let Err(error) = result {
+///         dioxus::logger::tracing::warn!("{error}");
+///     }
 /// });
 /// ```
 ///

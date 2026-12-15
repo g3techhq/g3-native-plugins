@@ -128,12 +128,18 @@ pub enum LocationState {
 /// ```rust,ignore
 /// let geolocation = use_context::<NativePlugins>().geolocation;
 /// spawn(async move {
-///     if geolocation.check_permissions()?.location != PermissionState::Granted {
-///         geolocation.request_permissions().await?;
+///     let result = async {
+///         if geolocation.check_permissions()?.location != PermissionState::Granted {
+///             geolocation.request_permissions().await?;
+///         }
+///         let position = geolocation.current_position(PositionOptions::default()).await?;
+///         println!("{}, {}", position.coords.latitude, position.coords.longitude);
+///         Ok::<_, String>(())
 ///     }
-///     let position = geolocation.current_position(PositionOptions::default()).await?;
-///     println!("{}, {}", position.coords.latitude, position.coords.longitude);
-///     Ok::<_, String>(())
+///     .await;
+///     if let Err(error) = result {
+///         dioxus::logger::tracing::warn!("{error}");
+///     }
 /// });
 /// ```
 ///
@@ -146,10 +152,9 @@ pub enum LocationState {
 /// and the Permissions API, so one call site serves the web build too. The
 /// browser shows its own prompt, and only over HTTPS (or `localhost`).
 /// On Windows the same calls use the Windows location service, under the
-/// "Let desktop apps access your location" setting. macOS and Linux have no
-/// implementation yet: there a position request fails at once with an error
-/// saying so, and permissions read [`PermissionState::Prompt`].
-/// [`is_supported`](Geolocation::is_supported) says which.
+/// "Let desktop apps access your location" setting; on macOS CoreLocation,
+/// whose usage string `dx` writes from `[permissions] location`; on Linux
+/// GeoClue2, whose agent asks the user on the first position request.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Geolocation;
 
@@ -185,15 +190,10 @@ impl Geolocation {
         Ok(())
     }
 
-    /// Whether this platform can locate the device: Android, iOS, the
-    /// browser and Windows. macOS and Linux cannot yet.
+    /// Whether this platform can locate the device: everywhere. Linux needs
+    /// GeoClue running, as GNOME, KDE and most desktops do.
     pub const fn is_supported(&self) -> bool {
-        cfg!(any(
-            target_os = "android",
-            target_os = "ios",
-            target_arch = "wasm32",
-            windows
-        ))
+        true
     }
 
     /// Whether the app may read location right now. Cheap: it asks the
@@ -207,16 +207,8 @@ impl Geolocation {
         #[cfg(target_arch = "wasm32")]
         return Ok(web::check());
 
-        #[cfg(windows)]
-        return Ok(windows_location::access());
-
-        #[cfg(not(any(
-            target_os = "android",
-            target_os = "ios",
-            target_arch = "wasm32",
-            windows
-        )))]
-        return Ok(PermissionStatus::default());
+        #[cfg(desktop)]
+        return Ok(desktop_location::access());
 
         #[cfg(any(target_os = "android", target_os = "ios"))]
         {
@@ -244,6 +236,9 @@ impl Geolocation {
         #[cfg(target_arch = "wasm32")]
         return web::request().await;
 
+        #[cfg(desktop)]
+        return desktop_location::request().await;
+
         #[cfg(any(target_os = "android", target_os = "ios"))]
         {
             let current = self.check_permissions()?;
@@ -264,7 +259,7 @@ impl Geolocation {
             requestPermissionsFromRust(plugin)?;
             answered.changed().await;
         }
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(any(target_os = "android", target_os = "ios"))]
         self.check_permissions()
     }
 
@@ -278,19 +273,8 @@ impl Geolocation {
         #[cfg(target_arch = "wasm32")]
         return web::position(options).await;
 
-        #[cfg(windows)]
-        return windows_location::position(options).await;
-
-        #[cfg(not(any(
-            target_os = "android",
-            target_os = "ios",
-            target_arch = "wasm32",
-            windows
-        )))]
-        {
-            let _ = options;
-            Err("Geolocation is not available on macOS or Linux yet".into())
-        }
+        #[cfg(desktop)]
+        return desktop_location::position(options).await;
 
         #[cfg(any(target_os = "android", target_os = "ios"))]
         {
@@ -318,16 +302,8 @@ impl Geolocation {
         #[cfg(target_arch = "wasm32")]
         return web::state();
 
-        #[cfg(windows)]
-        return windows_location::state();
-
-        #[cfg(not(any(
-            target_os = "android",
-            target_os = "ios",
-            target_arch = "wasm32",
-            windows
-        )))]
-        return LocationState::Idle;
+        #[cfg(desktop)]
+        return desktop_location::state();
 
         #[cfg(any(target_os = "android", target_os = "ios"))]
         {
@@ -486,7 +462,14 @@ mod web {
     }
 }
 
+#[cfg(target_os = "linux")]
+use linux_location as desktop_location;
+#[cfg(target_os = "macos")]
+use macos_location as desktop_location;
 /// The Windows location service (`Windows.Devices.Geolocation`).
+#[cfg(windows)]
+use windows_location as desktop_location;
+
 #[cfg(windows)]
 mod windows_location {
     use super::{Coordinates, LocationState, PermissionStatus, Position, PositionOptions};
@@ -512,6 +495,12 @@ mod windows_location {
             location: state,
             coarse_location: state,
         }
+    }
+
+    /// Windows does not prompt an unpackaged app: the Settings switch is
+    /// the answer.
+    pub(super) async fn request() -> Result<PermissionStatus, String> {
+        Ok(access())
     }
 
     pub(super) async fn position(options: PositionOptions) -> Result<Position, String> {
@@ -597,5 +586,438 @@ mod windows_location {
                 heading: optional(coordinate.Heading()).filter(|heading| !heading.is_nan()),
             },
         })
+    }
+}
+
+/// GeoClue2 over the system D-Bus, which GNOME, KDE and most desktops run. Its
+/// agent (GNOME Shell, KDE's) asks the user the first time an app wants a
+/// position, so there is no separate prompt: `request_permissions` asks for a
+/// position and reports how that went.
+#[cfg(target_os = "linux")]
+mod linux_location {
+    use super::{Coordinates, LocationState, PermissionStatus, Position, PositionOptions};
+    use crate::permissions::PermissionState;
+    use futures_util::StreamExt;
+    use std::future::Future;
+    use std::pin::pin;
+    use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
+    use std::sync::{Arc, Mutex, PoisonError};
+    use std::task::{Context, Poll, Wake};
+    use std::time::{Duration, Instant};
+    use zbus::{Connection, OwnedObjectPath, Proxy};
+
+    const SERVICE: &str = "org.freedesktop.GeoClue2";
+    /// GeoClue's accuracy levels: street for a cheap fix, exact for GPS.
+    const STREET: u32 = 6;
+    const EXACT: u32 = 8;
+
+    static ANSWER: Mutex<Option<Result<Position, String>>> = Mutex::new(None);
+    static LOCATING: AtomicU32 = AtomicU32::new(0);
+    /// What the last request learned: 0 unknown, 1 granted, 2 denied.
+    static ACCESS: AtomicU8 = AtomicU8::new(0);
+
+    /// What the last request learned; `Prompt` before there was one, since
+    /// GeoClue has no way to ask without asking for a position.
+    pub(super) fn access() -> PermissionStatus {
+        let state = match ACCESS.load(Ordering::SeqCst) {
+            1 => PermissionState::Granted,
+            2 => PermissionState::Denied,
+            _ => PermissionState::Prompt,
+        };
+        PermissionStatus {
+            location: state,
+            coarse_location: state,
+        }
+    }
+
+    pub(super) async fn request() -> Result<PermissionStatus, String> {
+        if ACCESS.load(Ordering::SeqCst) == 0 {
+            // The agent's prompt comes with the first position request; any
+            // answer settles the permission.
+            let _ = position(PositionOptions {
+                maximum_age: u32::MAX,
+                ..PositionOptions::default()
+            })
+            .await;
+        }
+        Ok(access())
+    }
+
+    pub(super) async fn position(options: PositionOptions) -> Result<Position, String> {
+        crate::notify::request(
+            "geolocation",
+            "position",
+            move || {
+                *ANSWER.lock().unwrap_or_else(PoisonError::into_inner) = None;
+                LOCATING.fetch_add(1, Ordering::SeqCst);
+                std::thread::Builder::new()
+                    .name("g3-geolocation".into())
+                    .spawn(move || {
+                        let deadline =
+                            Instant::now() + Duration::from_millis(u64::from(options.timeout));
+                        let answer = block_on_until(locate(options), deadline)
+                            .unwrap_or_else(|| Err("Geolocation timed out".into()));
+                        LOCATING.fetch_sub(1, Ordering::SeqCst);
+                        *ANSWER.lock().unwrap_or_else(PoisonError::into_inner) = Some(answer);
+                        crate::notify::wake("geolocation", "position");
+                    })
+                    .map(|_| ())
+                    .map_err(|error| format!("Failed to start a position request: {error}"))
+            },
+            || Ok(ANSWER.lock().unwrap_or_else(PoisonError::into_inner).take()),
+        )
+        .await?
+    }
+
+    pub(super) fn state() -> LocationState {
+        if LOCATING.load(Ordering::SeqCst) > 0 {
+            LocationState::Locating
+        } else {
+            LocationState::Idle
+        }
+    }
+
+    async fn locate(options: PositionOptions) -> Result<Position, String> {
+        let failed = |error: zbus::Error| {
+            let text = error.to_string();
+            if text.contains("AccessDenied") {
+                ACCESS.store(2, Ordering::SeqCst);
+                "Geolocation failed: the location service refused this app".to_string()
+            } else if text.contains("ServiceUnknown") {
+                "Geolocation failed: GeoClue is not running".to_string()
+            } else {
+                format!("Geolocation failed: {text}")
+            }
+        };
+        let connection = Connection::system().await.map_err(failed)?;
+        let manager = Proxy::new(
+            &connection,
+            SERVICE,
+            "/org/freedesktop/GeoClue2/Manager",
+            "org.freedesktop.GeoClue2.Manager",
+        )
+        .await
+        .map_err(failed)?;
+        let path: OwnedObjectPath = manager.call("GetClient", &()).await.map_err(failed)?;
+        let client = Proxy::new(
+            &connection,
+            SERVICE,
+            path,
+            "org.freedesktop.GeoClue2.Client",
+        )
+        .await
+        .map_err(failed)?;
+        // GeoClue wants a desktop id to show the user; the executable's name.
+        let desktop_id = std::env::current_exe()
+            .ok()
+            .and_then(|exe| {
+                exe.file_stem()
+                    .map(|stem| stem.to_string_lossy().into_owned())
+            })
+            .unwrap_or_else(|| "g3-native-plugins".into());
+        client
+            .set_property("DesktopId", desktop_id.as_str())
+            .await
+            .map_err(|error| failed(error.into()))?;
+        let accuracy = if options.enable_high_accuracy {
+            EXACT
+        } else {
+            STREET
+        };
+        client
+            .set_property("RequestedAccuracyLevel", accuracy)
+            .await
+            .map_err(|error| failed(error.into()))?;
+        // Subscribed before Start, so the first fix cannot be missed.
+        let mut updates = client
+            .receive_signal("LocationUpdated")
+            .await
+            .map_err(failed)?;
+        client.call_method("Start", &()).await.map_err(failed)?;
+        let update = updates.next().await;
+        let _ = client.call_method("Stop", &()).await;
+        let update = update.ok_or("Geolocation failed: the location service went away")?;
+        let (_, latest): (OwnedObjectPath, OwnedObjectPath) =
+            update.body().deserialize().map_err(failed)?;
+        ACCESS.store(1, Ordering::SeqCst);
+
+        let location = Proxy::new(
+            &connection,
+            SERVICE,
+            latest,
+            "org.freedesktop.GeoClue2.Location",
+        )
+        .await
+        .map_err(failed)?;
+        let number = |name: &'static str| {
+            let location = &location;
+            async move { location.get_property::<f64>(name).await }
+        };
+        // GeoClue marks what it does not know: the lowest double for altitude,
+        // a negative speed or heading.
+        let known = |value: zbus::Result<f64>, unknown: fn(f64) -> bool| {
+            value.ok().filter(|value| !unknown(*value))
+        };
+        let (seconds, micros): (u64, u64) =
+            location.get_property("Timestamp").await.map_err(failed)?;
+        Ok(Position {
+            timestamp: seconds * 1000 + micros / 1000,
+            coords: Coordinates {
+                latitude: number("Latitude").await.map_err(failed)?,
+                longitude: number("Longitude").await.map_err(failed)?,
+                accuracy: number("Accuracy").await.map_err(failed)?,
+                altitude_accuracy: None,
+                altitude: known(number("Altitude").await, |value| value <= -1e300),
+                speed: known(number("Speed").await, |value| value < 0.0),
+                heading: known(number("Heading").await, |value| value < 0.0),
+            },
+        })
+    }
+
+    /// Runs a future on this thread until it finishes or `deadline` passes.
+    /// zbus drives its own I/O; this thread only sleeps until woken.
+    fn block_on_until<T>(future: impl Future<Output = T>, deadline: Instant) -> Option<T> {
+        struct Unpark(std::thread::Thread);
+        impl Wake for Unpark {
+            fn wake(self: Arc<Self>) {
+                self.0.unpark();
+            }
+        }
+        let waker = Arc::new(Unpark(std::thread::current())).into();
+        let mut context = Context::from_waker(&waker);
+        let mut future = pin!(future);
+        loop {
+            if let Poll::Ready(value) = future.as_mut().poll(&mut context) {
+                return Some(value);
+            }
+            let left = deadline.checked_duration_since(Instant::now())?;
+            std::thread::park_timeout(left);
+        }
+    }
+}
+
+/// CoreLocation, as on iOS. Its manager and delegate live on the main thread,
+/// whose run loop delivers the callbacks; requests are sent there, and the
+/// callbacks store the answer and wake Rust. `dx` writes the usage string from
+/// `[permissions] location` into the `.app`'s `Info.plist`, without which macOS
+/// refuses at once.
+#[cfg(target_os = "macos")]
+mod macos_location {
+    use super::{Coordinates, LocationState, PermissionStatus, Position, PositionOptions};
+    use crate::permissions::PermissionState;
+    use block2::RcBlock;
+    use objc2::rc::Retained;
+    use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject};
+    use objc2::{AllocAnyThread, MainThreadMarker, define_class, msg_send};
+    use objc2_core_location::{
+        CLAuthorizationStatus, CLLocation, CLLocationManager, CLLocationManagerDelegate,
+        kCLLocationAccuracyBest, kCLLocationAccuracyHundredMeters,
+    };
+    use objc2_foundation::{NSArray, NSError, NSOperationQueue};
+    use std::cell::{Cell, RefCell};
+    use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+    use std::sync::{Mutex, PoisonError, mpsc};
+    use std::time::Duration;
+
+    static ANSWER: Mutex<Option<Result<Position, String>>> = Mutex::new(None);
+    static LOCATING: AtomicU32 = AtomicU32::new(0);
+    /// Which request is current, so a late timeout does not answer a newer one.
+    static GENERATION: AtomicU64 = AtomicU64::new(0);
+
+    thread_local! {
+        /// Main thread only: the manager, and the delegate it holds weakly.
+        static MANAGER: RefCell<Option<(Retained<CLLocationManager>, Retained<Delegate>)>> =
+            const { RefCell::new(None) };
+    }
+
+    define_class!(
+        #[unsafe(super(NSObject))]
+        #[name = "G3NativePluginsLocationDelegate"]
+        struct Delegate;
+
+        unsafe impl NSObjectProtocol for Delegate {}
+
+        unsafe impl CLLocationManagerDelegate for Delegate {
+            #[unsafe(method(locationManager:didUpdateLocations:))]
+            fn did_update(&self, _manager: &CLLocationManager, locations: &NSArray<CLLocation>) {
+                if let Some(location) = locations.lastObject() {
+                    finish(Ok(fix(&location)));
+                }
+            }
+
+            #[unsafe(method(locationManager:didFailWithError:))]
+            fn did_fail(&self, _manager: &CLLocationManager, error: &NSError) {
+                // kCLErrorDenied
+                let message = if error.code() == 1 {
+                    "Geolocation failed: location is off for this app (System Settings > Privacy & Security > Location Services)".to_string()
+                } else {
+                    format!("Geolocation failed: {}", error.localizedDescription())
+                };
+                finish(Err(message));
+            }
+
+            #[unsafe(method(locationManagerDidChangeAuthorization:))]
+            fn did_change_authorization(&self, manager: &CLLocationManager) {
+                // Also called once as the manager is made, undecided: not an answer.
+                if unsafe { manager.authorizationStatus() } != CLAuthorizationStatus::NotDetermined
+                {
+                    crate::notify::wake("geolocation", "permissions");
+                }
+            }
+        }
+    );
+
+    impl Delegate {
+        fn new() -> Retained<Self> {
+            let this = Self::alloc().set_ivars(());
+            unsafe { msg_send![super(this), init] }
+        }
+    }
+
+    /// Runs `work` on the main thread with the manager, made on first use, and
+    /// returns what it returns: at once when already there, else by waiting for
+    /// the main queue.
+    fn with_manager<R: Send + 'static>(
+        work: impl FnOnce(&CLLocationManager) -> R + Send + 'static,
+    ) -> Option<R> {
+        let run = move |_: MainThreadMarker| {
+            MANAGER.with_borrow_mut(|slot| {
+                let (manager, _) = slot.get_or_insert_with(|| {
+                    let manager = unsafe { CLLocationManager::new() };
+                    let delegate = Delegate::new();
+                    unsafe { manager.setDelegate(Some(ProtocolObject::from_ref(&*delegate))) };
+                    (manager, delegate)
+                });
+                work(manager)
+            })
+        };
+        if let Some(main) = MainThreadMarker::new() {
+            return Some(run(main));
+        }
+        let (sender, receiver) = mpsc::sync_channel(1);
+        let job = Cell::new(Some((run, sender)));
+        let block = RcBlock::new(move || {
+            if let (Some((run, sender)), Some(main)) = (job.take(), MainThreadMarker::new()) {
+                let _ = sender.send(run(main));
+            }
+        });
+        // SAFETY: the block runs once, on the main queue, with what it owns.
+        unsafe { NSOperationQueue::mainQueue().addOperationWithBlock(&block) };
+        receiver.recv().ok()
+    }
+
+    fn finish(answer: Result<Position, String>) {
+        if LOCATING.swap(0, Ordering::SeqCst) == 0 {
+            return;
+        }
+        *ANSWER.lock().unwrap_or_else(PoisonError::into_inner) = Some(answer);
+        crate::notify::wake("geolocation", "position");
+    }
+
+    fn fix(location: &CLLocation) -> Position {
+        let coordinate = unsafe { location.coordinate() };
+        let vertical = unsafe { location.verticalAccuracy() };
+        let known = |value: f64| (value >= 0.0).then_some(value);
+        Position {
+            timestamp: (unsafe { location.timestamp() }.timeIntervalSince1970() * 1000.0) as u64,
+            coords: Coordinates {
+                latitude: coordinate.latitude,
+                longitude: coordinate.longitude,
+                accuracy: unsafe { location.horizontalAccuracy() },
+                altitude_accuracy: known(vertical),
+                altitude: known(vertical).map(|_| unsafe { location.altitude() }),
+                speed: known(unsafe { location.speed() }),
+                heading: known(unsafe { location.course() }),
+            },
+        }
+    }
+
+    fn state_of(status: CLAuthorizationStatus) -> PermissionState {
+        match status {
+            CLAuthorizationStatus::NotDetermined => PermissionState::Prompt,
+            CLAuthorizationStatus::Denied | CLAuthorizationStatus::Restricted => {
+                PermissionState::Denied
+            }
+            _ => PermissionState::Granted,
+        }
+    }
+
+    pub(super) fn access() -> PermissionStatus {
+        let state = with_manager(|manager| state_of(unsafe { manager.authorizationStatus() }))
+            .unwrap_or(PermissionState::Prompt);
+        PermissionStatus {
+            location: state,
+            coarse_location: state,
+        }
+    }
+
+    pub(super) async fn request() -> Result<PermissionStatus, String> {
+        let mut answered = crate::notify::listen("geolocation", "permissions");
+        let asked = with_manager(|manager| {
+            let undecided =
+                unsafe { manager.authorizationStatus() } == CLAuthorizationStatus::NotDetermined;
+            if undecided {
+                unsafe { manager.requestWhenInUseAuthorization() };
+            }
+            undecided
+        });
+        if asked == Some(true) {
+            answered.changed().await;
+        }
+        Ok(access())
+    }
+
+    pub(super) async fn position(options: PositionOptions) -> Result<Position, String> {
+        crate::notify::request(
+            "geolocation",
+            "position",
+            move || {
+                *ANSWER.lock().unwrap_or_else(PoisonError::into_inner) = None;
+                let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+                LOCATING.store(1, Ordering::SeqCst);
+                with_manager(move |manager| {
+                    if let Some(last) = unsafe { manager.location() } {
+                        let age = -unsafe { last.timestamp() }.timeIntervalSinceNow() * 1000.0;
+                        if age <= f64::from(options.maximum_age) {
+                            finish(Ok(fix(&last)));
+                            return;
+                        }
+                    }
+                    let accuracy = if options.enable_high_accuracy {
+                        unsafe { kCLLocationAccuracyBest }
+                    } else {
+                        unsafe { kCLLocationAccuracyHundredMeters }
+                    };
+                    unsafe {
+                        manager.setDesiredAccuracy(accuracy);
+                        manager.requestLocation();
+                    }
+                })
+                .ok_or_else(|| "The main thread did not answer".to_string())?;
+                // A timer, not a poll: one sleep, then a timeout unless a
+                // newer request or an answer came first.
+                let timeout = Duration::from_millis(u64::from(options.timeout));
+                std::thread::Builder::new()
+                    .name("g3-geolocation".into())
+                    .spawn(move || {
+                        std::thread::sleep(timeout);
+                        if GENERATION.load(Ordering::SeqCst) == generation {
+                            finish(Err("Geolocation timed out".into()));
+                        }
+                    })
+                    .map(|_| ())
+                    .map_err(|error| format!("Failed to start a position request: {error}"))
+            },
+            || Ok(ANSWER.lock().unwrap_or_else(PoisonError::into_inner).take()),
+        )
+        .await?
+    }
+
+    pub(super) fn state() -> LocationState {
+        if LOCATING.load(Ordering::SeqCst) > 0 {
+            LocationState::Locating
+        } else {
+            LocationState::Idle
+        }
     }
 }
