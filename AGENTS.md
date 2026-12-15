@@ -68,13 +68,19 @@ If you could not do one of these, say which and why.
 
 ### Platforms
 
-- **A plugin with no implementation for a target compiles to an inert no-op**,
-  never a build error, so an app's call sites build everywhere. Say in the
-  matrix and the plugin's docs where it is inert.
-- **Web behaviour is explicit.** Where the browser has its own API
-  (geolocation), the plugin is inert on the web on purpose and the docs point
-  to the browser API. Where the web fallback is weaker (storage is
-  `localStorage`, not encrypted), the docs say so in bold.
+- **Platform-agnostic first: an app never needs `cfg`.** Every handle and
+  every call exists on every target (Android, iOS, web, desktop, and a
+  fullstack server, which counts as desktop), with one signature. Implement a
+  plugin on every platform that has the capability: in a browser through the
+  browser's own API (geolocation, Permissions, Media Session), on desktop
+  through the OS. Where a platform cannot have it, the call is an inert no-op
+  or answers `Err`, never a build error, and the handle's `is_supported()`
+  says so. Say in the matrix and the plugin's docs what each platform does.
+- **Platform-specific inputs go in one value the plugin picks from**
+  (`GoogleClientIds` carries the web and iOS client ids), never in an
+  argument the app has to choose per target.
+- Where the web version is weaker (storage is `localStorage`, not
+  encrypted), the docs say so in bold.
 - Deep-link metadata builders are not feature-gated and build everywhere,
   including on the server.
 
@@ -101,10 +107,10 @@ If you could not do one of these, say which and why.
 ### Apps and hydration
 
 - `NativePluginsProvider` renders only its children on every target and
-  installs the context only where one exists, so a server-rendered tree and a
-  hydrated one match. Keep it that way: **gate calls, never markup.** Document
-  every plugin's usage with the `cfg` on the `use_context` line and on the
-  call, not on the markup.
+  installs the context on every target, the server included, so a
+  server-rendered tree and a hydrated one match and components read the
+  context without a target check. Keep it that way: no markup depends on the
+  platform. Usage examples carry no `cfg`.
 - Interception that changes platform behaviour (system Back) is opt-in, and
   falls through to the platform when nothing claims it.
 

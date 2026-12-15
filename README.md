@@ -67,34 +67,43 @@ foreground (see [Media](#media)).
 
 ## Platform Support
 
-Coverage is not uniform. Where a plugin has no implementation for the target,
-the calls compile to inert no-ops rather than failing the build — so a missing
-platform shows up as nothing happening at runtime, not as a compile error.
+Every plugin handle exists on every target, and every call compiles
+everywhere, so an app writes one call site and needs no `cfg`. Where a
+platform has no implementation (yet), the call does nothing, answers `Err`, or
+reports a neutral state, as the plugin's docs say. Each handle's
+`is_supported()` tells an app which, so it can hide a button instead of
+checking the target:
 
-| Feature | Android | iOS / macOS | Web | Notes |
-| --- | --- | --- | --- | --- |
-| `app-info` | yes | iOS only | no | Installed package identifier, version and native build. Returns `None` on macOS/web/server. No provider is needed. |
-| `appearance` | yes | not needed | not needed | The system's dark-mode setting, which an Android WebView reports wrongly, and the system-bar icon color for an edge-to-edge page. Elsewhere `None` and inert: the page's own media query is right. |
-| `camera-microphone` | yes | iOS only | n/a | Permission state, prompting, and the Settings escape hatch around `getUserMedia`. Not a capture API. |
-| `clipboard` | yes | iOS; macOS copies | yes | Copy plus a share sheet. On desktop copying is real on Windows, macOS and Linux, and Windows opens its own Share sheet; macOS and Linux have none here, so `share` copies. `has_share_sheet()` says which happened. On the web a refusal (no permission, no user gesture, a dismissed sheet) is an `Err`. |
-| `auth` | yes | iOS only | no | Both providers on both platforms, each optionally bound to a server nonce. Android: Google through Credential Manager; Apple's web sign-in in a Custom Tab, handed back by an App Link (`sign_in_with_apple_in_browser`). iOS: the Sign in with Apple sheet; Google in `ASWebAuthenticationSession` with the app's **iOS** OAuth client (authorization code + PKCE), never the app's WebView. Each sign-in is an `async fn`; a flow a platform lacks answers `Err` there. macOS is inert (`Err`). |
-| `external-url` | yes | yes | yes | Opens the system browser, or the app for the URL's scheme. Windows, macOS and Linux use the desktop's own handler, and refuse paths and `file:` URLs. The web opens a new tab. |
-| `geolocation` | yes | iOS only | n/a | Start-and-poll position requests and the runtime permission prompt. Web is inert on purpose: use `navigator.geolocation`. |
-| `back-button` | yes | iOS only | no | The back *event*, whatever raises it: Android's system back, an iOS left-edge swipe. |
-| `deep-links` | yes | iOS only | n/a | Receives the URL a universal link, App Link, or custom scheme opened the app with, through an awaited `next_link()`. |
-| `in-app-purchases` | yes | iOS only | n/a | Products, purchases, subscriptions, and restore. Play Billing and StoreKit 2. |
-| `safe-area` | yes | inert: use `env()` | inert: use `env()` | The status bar, cutout and gesture-bar insets of an edge-to-edge page, as CSS variables g3-ui reads; and hiding the system bars. Started by the provider. The variables are set only on Android; iOS and browsers leave them unset and report `env(safe-area-inset-*)` correctly. |
-| `storage` | yes | yes | yes\* | Key-value storage. Keystore AES-GCM / Keychain; on Windows and macOS, AES-GCM in a file under a key Credential Manager or the Keychain keeps. Linux reports an error. \*Web is `localStorage` and **not** encrypted. |
-| `media` | yes | iOS only | no | Background playback, lock-screen controls, and Now Playing metadata. On iOS a `<video>` plays on after the app leaves the foreground only in picture-in-picture. |
-| `notifications` | yes | iOS only | no | Local notifications: now or scheduled, buttons and replies, Android channels. |
-| `foreground-service` | yes | no | no | An ongoing notification whose foreground service keeps the app running, so its buttons work from the background. Turns on `notifications`. |
-| `push-notifications` | yes | iOS only | no | Remote push: FCM on Android, APNs on iOS. Turns on `notifications`. |
-| `updater` | yes | iOS only | no | Signed updates of the installed app, from a Tauri-style update server, or the store page for a store build. Android installs the APK with `updater-install`; Windows, macOS and Linux install too; iOS opens an ad hoc or enterprise install link. See [App updates](#app-updates). |
+```rust,ignore
+let geolocation = use_context::<NativePlugins>().geolocation;
+if geolocation.is_supported() {
+    // show "Find courses near me"
+}
+```
 
-Desktop (Windows, macOS and Linux) has a `NativePlugins` like every other
-target, so one call site serves all of them. Its plugins are inert there
-except the clipboard, external URLs, the updater, and storage, which stores on
-Windows and macOS and reports an error on Linux rather than pretend to store.
+| Feature | Android | iOS | Web | Desktop | Notes |
+| --- | --- | --- | --- | --- | --- |
+| `app-info` | yes | yes | no | no | Installed package identifier, version and native build. `None` where there is none. No provider is needed. |
+| `appearance` | yes | `None` | yes | yes | The system's dark-mode setting (`dark()`), which an Android WebView reports wrongly, and the system-bar icon color for an edge-to-edge page. A browser answers from `prefers-color-scheme`; Windows, macOS and GNOME from their own settings. `dark_changed()` follows changes on Android, Windows and the web. iOS answers `None`: its WebView already reports the theme to the page. |
+| `camera-microphone` | yes | yes | yes | allowed | Permission state and prompting around `getUserMedia`, and the Settings escape hatch. Not a capture API. A browser reads the Permissions API and prompts through `getUserMedia`; desktop WebViews ask for themselves, so there it reports `Granted`. |
+| `clipboard` | yes | yes | yes | yes | Copy plus a share sheet. Windows opens its own Share sheet; macOS and Linux have none here, so `share` copies. `has_share_sheet()` says which happened. On the web a refusal (no permission, no user gesture, a dismissed sheet) is an `Err`. |
+| `auth` | yes | yes | not yet | not yet | Google and Apple, each optionally bound to a server nonce. `GoogleClientIds` carries the web and iOS client ids, and the plugin uses the right one. Android: Google through Credential Manager; Apple's web sign-in in a Custom Tab, handed back by an App Link (`sign_in_with_apple_in_browser`). iOS: the Sign in with Apple sheet; Google in `ASWebAuthenticationSession` (authorization code + PKCE), never the app's WebView. |
+| `external-url` | yes | yes | yes | yes | Opens the system browser, or the app for the URL's scheme. Windows, macOS and Linux use the desktop's own handler, and refuse paths and `file:` URLs. The web opens a new tab. |
+| `geolocation` | yes | yes | yes | not yet | Permission prompt and an awaited position fix. A browser uses the Geolocation API (HTTPS only). |
+| `back-button` | yes | yes | browser's | no | The back *event*, whatever raises it: Android's system back, an iOS left-edge swipe. A browser keeps its own Back. |
+| `deep-links` | yes | yes | router's | not yet | Receives the URL a universal link, App Link, or custom scheme opened the app with, through an awaited `next_link()`. In a browser the router already has the URL. |
+| `in-app-purchases` | yes | yes | no store | no store | Products, purchases, subscriptions, and restore. Play Billing and StoreKit 2. |
+| `safe-area` | yes | `env()` | `env()` | n/a | The status bar, cutout and gesture-bar insets of an edge-to-edge page, as CSS variables g3-ui reads; and hiding the system bars. Started by the provider. Only Android needs it; iOS and browsers report `env(safe-area-inset-*)` correctly. |
+| `storage` | yes | yes | yes\* | yes\*\* | Key-value storage. Keystore AES-GCM / Keychain. \*Web is `localStorage` and **not** encrypted. \*\*Windows and macOS: AES-GCM in a file under a key Credential Manager or the Keychain keeps; Linux reports an error for now. |
+| `media` | yes | yes | yes | not yet | Background playback, the system's media controls, and Now Playing metadata, from the player's `data-*` attributes. A browser uses the Media Session API and its own picture-in-picture. On iOS a `<video>` plays on after the app leaves the foreground only in picture-in-picture. |
+| `notifications` | yes | yes | not yet | not yet | Local notifications: now or scheduled, buttons and replies, Android channels. |
+| `foreground-service` | yes | no | no | no | An ongoing notification whose foreground service keeps the app running, so its buttons work from the background. Turns on `notifications`. |
+| `push-notifications` | yes | yes | not yet | not yet | Remote push: FCM on Android, APNs on iOS. Turns on `notifications`. |
+| `updater` | yes | yes | deploy | yes | Signed updates of the installed app, from a Tauri-style update server, or the store page for a store build. Android installs the APK with `updater-install`; Windows, macOS and Linux install too; iOS opens an ad hoc or enterprise install link. A web build is updated by deploying it. See [App updates](#app-updates). |
+
+Desktop means Windows, macOS and Linux. It also covers a fullstack app's
+server build: the handles exist and the provider installs the context there
+too, so the same components render on the server unchanged.
 
 The `deep_links` module's metadata builders are not feature-gated and build
 everywhere, including on the server. Only receiving a link needs the
@@ -263,14 +272,12 @@ Enable the `auth` feature to expose platform auth helpers:
 ```rust,ignore
 let auth = use_context::<NativePlugins>().auth;
 
-spawn(async move {
-    #[cfg(target_os = "android")]
-    // The web client id from your own Google Cloud project.
-    let outcome = auth.sign_in_with_google(GOOGLE_SERVER_CLIENT_ID).await;
+// Both client ids from your own Google Cloud project; the plugin uses the web
+// one on Android and the iOS one on iOS.
+let google = GoogleClientIds::new(GOOGLE_WEB_CLIENT_ID).ios(GOOGLE_IOS_CLIENT_ID);
 
-    #[cfg(target_os = "ios")]
-    // The iOS client id from the same project.
-    let outcome = auth.sign_in_with_google(GOOGLE_IOS_CLIENT_ID).await;
+spawn(async move {
+    let outcome = auth.sign_in_with_google(&google).await;
 
     // Or Apple: the sheet on iOS, a Custom Tab on Android (see below).
     // let outcome = auth.sign_in_with_apple(&server_state, &server_nonce).await;
@@ -369,9 +376,12 @@ Activity while the tab is open, the attempt ends with `Ok(None)`.
 
 An Android WebView tells the page `prefers-color-scheme: light` whenever the
 app's theme is a light one, which it is in a `dx` build, whatever the phone
-is set to. `dark()` asks the system instead, and answers `None` wherever the
-page already knows. Make the page follow it with `color-scheme`, which is
-what CSS `light-dark()` resolves against:
+is set to. `dark()` asks the system instead. It answers the same question
+everywhere, so Rust code can read the theme without a target check: from
+`prefers-color-scheme` in a browser, and from the desktop's own setting on
+Windows, macOS and GNOME. Only iOS answers `None`, since its WebView already
+reports the theme to the page. Make the page follow it with `color-scheme`,
+which is what CSS `light-dark()` resolves against:
 
 ```rust,ignore
 let appearance = use_context::<NativePlugins>().appearance;
@@ -391,8 +401,9 @@ use_future(move || async move {
 });
 ```
 
-`dark_changed()` answers only on Android; elsewhere it never resolves, since
-the page's own media query already follows the system.
+`dark_changed()` answers on Android, Windows, in a browser and in a hosted
+page. On iOS, macOS and Linux it never resolves for now, so the loop simply
+waits; on iOS the page's own media query already follows the system.
 
 On Android 15 the app is drawn edge to edge, so the page sits under the
 status and navigation bars while their icons still follow the Activity's
@@ -464,7 +475,6 @@ context, so it works straight from the handler that confirms the deletion:
 
 ```rust,ignore
 // After the delete-account server function succeeds:
-#[cfg(any(target_os = "android", target_os = "ios", target_arch = "wasm32"))]
 if let Err(error) = g3_native_plugins::clear_storage() {
     tracing::warn!("could not clear local storage after account deletion: {error}");
 }
@@ -520,8 +530,8 @@ Three things to know:
   any script on the origin. It is there so one call site works everywhere, not
   because it is equivalent — anything that would matter if it leaked does not
   belong in a web build of this.
-- **macOS returns an error from every call**, and is the one plugin here that
-  does not compile to an inert no-op. A `set` that silently discarded and a
+- **Linux returns an error from every call** for now
+  (`is_supported()` is `false` there), rather than an inert no-op. A `set` that silently discarded and a
   `get` that always answered `None` would look like a working cache while
   losing data.
 
@@ -621,8 +631,16 @@ nothing to ask (already granted, or refused for good) they return at once. One
 prompt shows at a time; a request made while another is open waits for it. On
 Android the request goes through the Activity's result registry, so while the
 dialog is open the state stays `Prompt`, and a refusal is remembered (across
-launches) only once the user has answered. The web and desktop builds are
-inert: every state reads `Prompt`, and a request returns that at once.
+launches) only once the user has answered.
+
+The same code runs in a browser. There the state comes from the Permissions
+API (Firefox has no `camera` name in it, so it reads `Prompt` until a request
+finds out), and a request asks for a stream, which is what raises the
+browser's prompt, then stops it at once. `open_settings` answers `Err` there:
+a site's permissions are in the browser's address bar, not a page it can
+open. On desktop a WebView asks for itself when the page calls
+`getUserMedia`, so there every state reads `Granted` and the same code goes
+straight on to the stream.
 
 One interaction worth knowing: if the app also uses the `media` feature, that
 plugin claims a `.playback` audio session, which has **no input** — a microphone
@@ -634,15 +652,12 @@ WebKit configures the session itself when nothing else has claimed it.
 ## In-App Purchases
 
 ```rust,ignore
-#[cfg(any(target_os = "android", target_os = "ios"))]
 let store = use_context::<NativePlugins>().in_app_purchases;
 
 // At startup. Not at the point of sale — see below.
-#[cfg(any(target_os = "android", target_os = "ios"))]
 store.prepare()?;
 
 // For the life of the app: ownership that no request asked for.
-#[cfg(any(target_os = "android", target_os = "ios"))]
 spawn(async move {
     loop {
         match store.next_entitlements().await {
@@ -653,7 +668,6 @@ spawn(async move {
 });
 
 // At the point of sale.
-#[cfg(any(target_os = "android", target_os = "ios"))]
 spawn(async move {
     let products = store.products(&["pro.monthly".to_string()]).await?;
     let entitlements = store.purchase(&products[0].id, None).await?;
@@ -749,10 +763,8 @@ Then ask at runtime, which Android requires separately from declaring it:
 ```rust,ignore
 use g3_native_plugins::{NativePlugins, PermissionState, PositionOptions};
 
-#[cfg(any(target_os = "android", target_os = "ios"))]
 let geolocation = use_context::<NativePlugins>().geolocation;
 
-#[cfg(any(target_os = "android", target_os = "ios"))]
 spawn(async move {
     // Resolves once the user has answered the prompt.
     let permissions = geolocation.request_permissions().await?;
@@ -784,10 +796,16 @@ forcing `play-services-location` on everyone depending on this crate, which is
 not a trade a library should make for its consumers. An app that wants it can
 still use it directly.
 
-The web build is inert rather than wrapping `navigator.geolocation`: a page can
-call that itself. There `check_permissions` and `request_permissions` report
-`Prompt`, and `current_position` answers `Err` at once pointing to
-`navigator.geolocation`. Desktop is inert the same way.
+The same code runs in a browser, on the Geolocation API. The browser asks its
+own question, and only on an HTTPS page (or `localhost`). It has no prompt
+apart from a position request, so there `request_permissions` asks for a
+position (a cached one will do) and reports whether the browser allowed it.
+`check_permissions` reads the Permissions API, which answers with a promise:
+its first read says `Prompt` until the browser has answered. Each request
+there runs on its own rather than replacing the one in flight.
+
+Desktop has no implementation yet: `is_supported()` is `false`, permissions
+read `Prompt`, and `current_position` answers `Err` at once.
 
 ## Deep Links
 
@@ -862,9 +880,9 @@ manifest already declares `singleTask`; CLI 0.7.9 had no `launch_mode` key, so
 an app still on it needs `[android.raw]` manifest injection.
 
 On the web the browser hands the app its URL directly and the router already
-routes it; macOS delivers nothing here. Both are inert: `prepare()` does
-nothing and `next_link()` answers `Err` at once, which ends the loop above, so
-callers need no `cfg` of their own. A hosted page gets the links its host was
+routes it; desktop delivers nothing here yet. On both `is_supported()` is
+`false`, `prepare()` does nothing and `next_link()` answers `Err` at once,
+which ends the loop above, so callers need no `cfg` of their own. A hosted page gets the links its host was
 opened with.
 
 The iOS implementation hooks the delegates' classes at runtime, because both
@@ -994,6 +1012,15 @@ What the plugins tell the page:
 - A system control that plays or pauses sets `video.__g3PlaybackIntent` to
   `true` or `false` first, so the page can tell the user's choice from a
   pause the browser made on its own.
+- In a browser the same calls use the Media Session API: the system's media
+  controls (a phone's lock screen and notification shade, a desktop's media
+  keys and overlay) show the same `data-*` metadata and drive the same
+  player. `enter_picture_in_picture` asks the browser's own
+  picture-in-picture, which shows only the video and needs a user gesture
+  (call it from a click), and the page gets the same
+  `g3mediapictureinpicturechange` event. `set_orientation` locks through
+  Screen Orientation, which browsers allow only in fullscreen, and
+  `set_system_bars_hidden(true)` enters fullscreen.
 
 Background audio on iOS needs `audio` in the app's `UIBackgroundModes`. On
 Android, a WebView built by the Gateway3B fork's `dx` keeps running while
@@ -1040,10 +1067,8 @@ fn main() {
     dioxus::launch(App);
 }
 
-#[cfg(any(target_os = "android", target_os = "ios"))]
 let notifications = use_context::<NativePlugins>().notifications;
 
-#[cfg(any(target_os = "android", target_os = "ios"))]
 spawn(async move {
     if notifications.check_permissions().await? != PermissionState::Granted {
         // Resolves once the user has answered.
@@ -1061,7 +1086,6 @@ spawn(async move {
 });
 
 // Taps, button presses and foreground deliveries, as they happen:
-#[cfg(any(target_os = "android", target_os = "ios"))]
 spawn(async move {
     while let Ok(event) = notifications.next_event().await {
         if let NotificationEvent::Action { action_id, notification, .. } = event {
@@ -1114,7 +1138,6 @@ notification of a foreground service, which keeps the app running, so
 ```rust,ignore
 // From something the user did in the app: Android 12+ refuses to start a
 // foreground service from the background.
-#[cfg(target_os = "android")]
 let notifications = use_context::<NativePlugins>().notifications;
 notifications.create_channel(&Channel {
     id: "session".into(),
@@ -1182,13 +1205,10 @@ let firebase = FirebaseOptions {
     sender_id: "1234567890".into(),
 };
 
-#[cfg(any(target_os = "android", target_os = "ios"))]
 let plugins = use_context::<NativePlugins>();
 
-#[cfg(any(target_os = "android", target_os = "ios"))]
 let (notifications, push) = (plugins.notifications, plugins.push_notifications);
 
-#[cfg(any(target_os = "android", target_os = "ios"))]
 spawn(async move {
     notifications.request_permissions().await?;
     // Resolves once APNs or FCM hands the token over, or with the refusal.
