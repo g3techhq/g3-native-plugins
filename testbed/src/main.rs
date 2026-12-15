@@ -44,7 +44,13 @@ fn main() {
     // reaches a scene that connects after `prepare` has run.
     let _ = DeepLinks::new().prepare();
     let _ = Notifications::new().prepare();
-    let _ = PushNotifications::new().prepare();
+    let push = PushNotifications::new();
+    // The public half of a throwaway VAPID key whose private half was never
+    // kept: enough to subscribe in a browser, not to send.
+    push.set_web_push_key(
+        "BJg7NvK0kyxFBHv-xM9q2hcfEgoLZhHYw1RYYNGKmDgPTiGOKkw-EY3xO68gCEnL3iP53RNGBjYftJgd4ZFAbw4",
+    );
+    let _ = push.prepare();
     let _ = Updater::new().configure(
         UpdaterConfig::new(UPDATER_TEST_KEY, env!("CARGO_PKG_VERSION")).endpoint(
             "https://g3-testbed.example.com/updates/{{target}}/{{arch}}/{{current_version}}",

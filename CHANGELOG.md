@@ -40,6 +40,19 @@ Plugins aim to run everywhere from one call site, with no `cfg` in the app.
 - `storage` on Linux: the same AES-GCM file as Windows and macOS, under a key
   the Secret Service (GNOME Keyring, KWallet) keeps, reached over D-Bus in
   pure Rust. A session without a Secret Service reports an error, as before.
+- `media` on desktop: the calls run the browser's Media Session script inside
+  the app's WebView (WebView2, WKWebView, WebKitGTK), which reaches the
+  desktop's media controls. Checked on Windows: the session shows the
+  page's title and artist.
+- `deep-links` on Windows and Linux: `prepare` reads the URL the OS started
+  the app with, and a second start hands its URL to the running app over a
+  local socket, then exits. `DeepLinks::register_schemes` registers the app
+  as the scheme's handler (the per-user registry, or a `.desktop` entry);
+  elsewhere it does nothing.
+- `push-notifications` in a browser: Web Push, with a service worker this
+  crate ships as a `dx` asset. `set_web_push_key` takes the app's VAPID public
+  key; the token is the `PushSubscription` JSON; pushes arrive as
+  `PushEvent::Message`, clicks as `PushEvent::Opened`.
 - `is_supported()` on every plugin handle, so an app can hide what a
   platform lacks without checking the target.
 - `auth`: `GoogleClientIds`, the web and iOS client ids in one value.
@@ -54,6 +67,10 @@ Plugins aim to run everywhere from one call site, with no `cfg` in the app.
 
 ### Changed
 
+- **Breaking:** `PushService` gains `WebPush`, and is `#[non_exhaustive]` so
+  a later service is not breaking again. A `match` on it needs a `_` arm.
+- `deep-links`: `next_link` waits forever where nothing delivers links (a
+  browser, macOS); the docs said it answered `Err`.
 - The README points browser and desktop sign-in to g3-auth's `GoogleSignIn`
   and `AppleSignIn`, which run a server redirect there; this plugin's
   sign-in calls stay Android and iOS (and a hosted page's host).

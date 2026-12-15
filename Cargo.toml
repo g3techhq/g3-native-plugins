@@ -94,6 +94,7 @@ keyring = { version = "3", optional = true, features = ["async-secret-service", 
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))'.dependencies]
 arboard = { version = "3.6", optional = true, default-features = false }
 notify-rust = { version = "4.19", optional = true }
+interprocess = { version = "2.4", optional = true }
 
 # Windows' share sheet, through WinRT. 0.62 is the version wry and tao bring.
 [target.'cfg(windows)'.dependencies]
@@ -115,7 +116,7 @@ default = []
 app-info = []
 appearance = ["dep:wasm-bindgen-futures", "dep:windows"]
 back-button = []
-deep-links = []
+deep-links = ["dep:interprocess", "dep:windows", "dep:dirs"]
 # wasm-bindgen-futures awaits the browser's clipboard and share promises.
 clipboard = ["dep:arboard", "dep:windows", "dep:wasm-bindgen-futures"]
 auth = []
@@ -123,7 +124,7 @@ camera-microphone = ["dep:wasm-bindgen-futures"]
 external-url = []
 geolocation = ["dep:wasm-bindgen-futures", "dep:windows"]
 in-app-purchases = []
-media = ["dep:wasm-bindgen-futures"]
+media = ["dep:wasm-bindgen-futures", "dioxus/document"]
 notifications = ["dep:notify-rust", "dep:wasm-bindgen-futures"]
 # Android: a foreground service behind an ongoing notification, so its
 # buttons are acted on while the app is in the background. Its own feature
@@ -131,7 +132,7 @@ notifications = ["dep:notify-rust", "dep:wasm-bindgen-futures"]
 foreground-service = ["notifications"]
 # Remote push rides on the local plugin: the permission a push needs to be seen
 # is the notification permission, and there is one place to ask for it.
-push-notifications = ["notifications"]
+push-notifications = ["notifications", "dep:wasm-bindgen-futures"]
 # Started by NativePluginsProvider: an app enabling it needs no code.
 safe-area = []
 storage = ["dep:aes-gcm", "dep:dirs", "dep:keyring"]

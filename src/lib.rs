@@ -63,7 +63,8 @@ mod notify;
         feature = "camera-microphone",
         feature = "geolocation",
         feature = "media",
-        feature = "notifications"
+        feature = "notifications",
+        feature = "push-notifications"
     )
 ))]
 mod web;
@@ -1824,7 +1825,14 @@ mod tests {
             include_str!("android/push_notifications/src/main/AndroidManifest.xml");
         let gradle = include_str!("android/push_notifications/build.gradle.kts");
         let swift = include_str!("ios/Sources/PushNotificationsPlugin.swift");
-        assert!(manifest.contains("push-notifications = [\"notifications\"]"));
+        let push_feature = manifest
+            .lines()
+            .find(|line| line.starts_with("push-notifications = "))
+            .expect("push-notifications feature");
+        assert_eq!(
+            push_feature,
+            "push-notifications = [\"notifications\", \"dep:wasm-bindgen-futures\"]"
+        );
         assert!(gradle.contains("com.google.firebase:firebase-messaging"));
         assert!(source.contains(
             "pub async fn register(&self, firebase: Option<&FirebaseOptions>) -> Result<PushToken, String>"

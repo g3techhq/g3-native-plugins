@@ -91,14 +91,14 @@ if geolocation.is_supported() {
 | `external-url` | yes | yes | yes | yes | Opens the system browser, or the app for the URL's scheme. Windows, macOS and Linux use the desktop's own handler, and refuse paths and `file:` URLs. The web opens a new tab. |
 | `geolocation` | yes | yes | yes | Windows | Permission prompt and an awaited position fix. A browser uses the Geolocation API (HTTPS only); Windows its location service, under "Let desktop apps access your location". macOS and Linux not yet. |
 | `back-button` | yes | yes | browser's | no | The back *event*, whatever raises it: Android's system back, an iOS left-edge swipe. A browser keeps its own Back. |
-| `deep-links` | yes | yes | router's | not yet | Receives the URL a universal link, App Link, or custom scheme opened the app with, through an awaited `next_link()`. In a browser the router already has the URL. |
+| `deep-links` | yes | yes | router's | Windows, Linux | Receives the URL a universal link, App Link, or custom scheme opened the app with, through an awaited `next_link()`. In a browser the router already has the URL. On Windows and Linux the OS passes the URL as an argument; a second start hands it to the running app and exits; `register_schemes` registers the app as the handler. macOS not yet. |
 | `in-app-purchases` | yes | yes | no store | no store | Products, purchases, subscriptions, and restore. Play Billing and StoreKit 2. |
 | `safe-area` | yes | `env()` | `env()` | n/a | The status bar, cutout and gesture-bar insets of an edge-to-edge page, as CSS variables g3-ui reads; and hiding the system bars. Started by the provider. Only Android needs it; iOS and browsers report `env(safe-area-inset-*)` correctly. |
 | `storage` | yes | yes | yes\* | yes\*\* | Key-value storage. Keystore AES-GCM / Keychain. \*Web is `localStorage` and **not** encrypted. \*\*AES-GCM in a file under a key Credential Manager (Windows), the Keychain (macOS) or the Secret Service (Linux: GNOME Keyring, KWallet) keeps; a Linux session without a Secret Service reports an error. |
-| `media` | yes | yes | yes | not yet | Background playback, the system's media controls, and Now Playing metadata, from the player's `data-*` attributes. A browser uses the Media Session API and its own picture-in-picture. On iOS a `<video>` plays on after the app leaves the foreground only in picture-in-picture. |
+| `media` | yes | yes | yes | yes | Background playback, the system's media controls, and Now Playing metadata, from the player's `data-*` attributes. A browser, and a desktop app's WebView, use the Media Session API and their own picture-in-picture. On iOS a `<video>` plays on after the app leaves the foreground only in picture-in-picture. |
 | `notifications` | yes | yes | yes | yes | Local notifications: now or scheduled, buttons and replies, Android channels. A browser uses the Notification API (text only, desktop browsers; Android Chrome refuses page notifications), desktop Windows toasts, macOS Notification Center or the freedesktop service, with buttons. Off mobile a schedule fires only while the app runs. |
 | `foreground-service` | yes | no | no | no | An ongoing notification whose foreground service keeps the app running, so its buttons work from the background. Turns on `notifications`. |
-| `push-notifications` | yes | yes | not yet | not yet | Remote push: FCM on Android, APNs on iOS. Turns on `notifications`. |
+| `push-notifications` | yes | yes | yes | no | Remote push: FCM on Android, APNs on iOS, Web Push in a browser (a service worker this crate ships, and the app's VAPID key from `set_web_push_key`). Turns on `notifications`. |
 | `updater` | yes | yes | deploy | yes | Signed updates of the installed app, from a Tauri-style update server, or the store page for a store build. Android installs the APK with `updater-install`; Windows, macOS and Linux install too; iOS opens an ad hoc or enterprise install link. A web build is updated by deploying it. See [App updates](#app-updates). |
 
 Desktop means Windows, macOS and Linux. It also covers a fullstack app's
@@ -893,11 +893,26 @@ as designed rather than the `onNewIntent` path. The Dioxus fork's generated
 manifest already declares `singleTask`; CLI 0.7.9 had no `launch_mode` key, so
 an app still on it needs `[android.raw]` manifest injection.
 
+**Windows and Linux** start the app with the URL as an argument, which
+`prepare()` reads. A link opened while the app runs starts a second copy:
+its `prepare()` hands the URL to the running app over a local socket (a
+named pipe on Windows) and exits, so call `prepare()` first thing in `main`,
+as above. Tell the desktop which schemes the app handles once at startup:
+
+```rust,ignore
+let deep_links = DeepLinks::new();
+deep_links.register_schemes(&["myapp"])?; // per-user registry, or a .desktop entry
+deep_links.prepare()?;
+```
+
+`register_schemes` does nothing on the other platforms, where the build
+declares the schemes, so the same `main` serves all of them.
+
 On the web the browser hands the app its URL directly and the router already
-routes it; desktop delivers nothing here yet. On both `is_supported()` is
-`false`, `prepare()` does nothing and `next_link()` answers `Err` at once,
-which ends the loop above, so callers need no `cfg` of their own. A hosted page gets the links its host was
-opened with.
+routes it, and macOS has no delivery yet. On both `is_supported()` is
+`false`, `prepare()` does nothing and `next_link()` waits forever, so the loop
+above waits rather than spins, and callers need no `cfg` of their own. A
+hosted page gets the links its host was opened with.
 
 The iOS implementation hooks the delegates' classes at runtime, because both
 belong to tao, the windowing layer Dioxus runs on, which takes links only to
@@ -1262,8 +1277,20 @@ token is tagged with the service it belongs to, so the server knows which API
 to send through. `token()` answers at once with the last one stored. Token
 changes and pushes are queued natively, persisted on Android since FCM can
 start the process before any Rust runs, and the native side wakes
-`next_event()` when one is stored. The web and desktop builds are inert:
-there is no token, and `register` and `next_event` fail at once.
+`next_event()` when one is stored.
+
+In a browser the same calls use Web Push. Set the app's VAPID public key once
+at startup with `set_web_push_key` (it does nothing on the other platforms),
+and `register` installs the service worker this crate ships (a `dx` asset, so
+the app adds no file), asks for notification permission, and subscribes. The
+token's service is `PushService::WebPush` and the token is the
+`PushSubscription` as JSON (`endpoint` and `keys`), which the server sends to
+with the private half of the key. A push's JSON may carry `title`, `body` and
+`data` (or Firebase's `notification`). Every open page gets it as
+`PushEvent::Message`; when none is in front the worker also shows it, since
+browsers require a visible notification for every push. A click focuses or
+opens the app and arrives as `PushEvent::Opened`. Desktop has no push
+service: there `register` answers `Err` and `next_event` waits.
 
 - **Android** needs a Firebase project with the app registered. Firebase is
   normally configured by the `google-services` Gradle plugin, which a

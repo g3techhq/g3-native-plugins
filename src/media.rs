@@ -35,11 +35,12 @@ const MEDIA_PLUGIN_CLASS: &str = "dev.dioxus.g3_native_plugins.media.MediaPlugin
 /// shows WebKit's own Now Playing entry, which the plugin fills through the
 /// page's Media Session from the player's `data-*` attributes.
 ///
-/// In a browser the same calls use the Media Session API (the system's media
-/// controls, filled from the same `data-*` attributes), picture-in-picture,
-/// Screen Orientation and the Fullscreen API, and the page gets the same
-/// `g3mediapictureinpicturechange` event. Desktop is inert for now, so callers
-/// need no cfg of their own. In a hosted page, every call goes to the host's
+/// In a browser, and in a desktop app's WebView, the same calls use the Media
+/// Session API (the system's media controls, filled from the same `data-*`
+/// attributes), picture-in-picture, Screen Orientation and the Fullscreen API,
+/// and the page gets the same `g3mediapictureinpicturechange` event. On
+/// desktop the calls reach the page through Dioxus, so make them from a
+/// component or a handler. In a hosted page, every call goes to the host's
 /// media session.
 ///
 /// The controls reach the page as events on the player, not Rust, so nothing
@@ -78,14 +79,10 @@ impl Media {
         Self
     }
 
-    /// Whether the calls reach the system's media controls: Android, iOS and a
-    /// browser (hosted or not). Desktop is inert for now.
+    /// Whether the calls reach the system's media controls: everywhere, through
+    /// the page's Media Session in a browser and in a desktop app's WebView.
     pub const fn is_supported(&self) -> bool {
-        cfg!(any(
-            target_os = "android",
-            target_os = "ios",
-            target_arch = "wasm32"
-        ))
+        true
     }
 
     /// Initializes the media session: Android's session and listeners, the
@@ -109,8 +106,8 @@ impl Media {
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         {
             crate::forward_to_host!("media", "prepare", {});
-            #[cfg(all(target_arch = "wasm32", not(feature = "hosted-page")))]
-            return web::call("prepare", serde_json::json!({}));
+            #[cfg(any(all(target_arch = "wasm32", not(feature = "hosted-page")), desktop))]
+            return page_call("prepare", serde_json::json!({}));
             #[allow(unreachable_code, reason = "A hosted page has already returned.")]
             Ok(())
         }
@@ -142,8 +139,8 @@ impl Media {
         {
             let _ = (width, height);
             crate::forward_to_host!("media", "enter_picture_in_picture", { "width": width, "height": height });
-            #[cfg(all(target_arch = "wasm32", not(feature = "hosted-page")))]
-            return web::call("pip", serde_json::json!({}));
+            #[cfg(any(all(target_arch = "wasm32", not(feature = "hosted-page")), desktop))]
+            return page_call("pip", serde_json::json!({}));
             #[allow(unreachable_code, reason = "A hosted page has already returned.")]
             Ok(())
         }
@@ -170,8 +167,8 @@ impl Media {
         {
             let _ = &orientation;
             crate::forward_to_host!("media", "set_orientation", { "orientation": orientation });
-            #[cfg(all(target_arch = "wasm32", not(feature = "hosted-page")))]
-            return web::call(
+            #[cfg(any(all(target_arch = "wasm32", not(feature = "hosted-page")), desktop))]
+            return page_call(
                 "orientation",
                 serde_json::json!({ "orientation": orientation }),
             );
@@ -200,8 +197,8 @@ impl Media {
         {
             let _ = hidden;
             crate::forward_to_host!("media", "set_system_bars_hidden", { "hidden": hidden });
-            #[cfg(all(target_arch = "wasm32", not(feature = "hosted-page")))]
-            return web::call("bars", serde_json::json!({ "hidden": hidden }));
+            #[cfg(any(all(target_arch = "wasm32", not(feature = "hosted-page")), desktop))]
+            return page_call("bars", serde_json::json!({ "hidden": hidden }));
             #[allow(unreachable_code, reason = "A hosted page has already returned.")]
             Ok(())
         }
@@ -235,8 +232,8 @@ impl Media {
         {
             let _ = (active, &title);
             crate::forward_to_host!("media", "set_playback_active", { "active": active, "title": title });
-            #[cfg(all(target_arch = "wasm32", not(feature = "hosted-page")))]
-            return web::call(
+            #[cfg(any(all(target_arch = "wasm32", not(feature = "hosted-page")), desktop))]
+            return page_call(
                 "playback",
                 serde_json::json!({ "active": active, "title": title }),
             );
@@ -261,22 +258,19 @@ impl Media {
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         {
             crate::forward_to_host!("media", "clear_playback", {});
-            #[cfg(all(target_arch = "wasm32", not(feature = "hosted-page")))]
-            return web::call("clear", serde_json::json!({}));
+            #[cfg(any(all(target_arch = "wasm32", not(feature = "hosted-page")), desktop))]
+            return page_call("clear", serde_json::json!({}));
             #[allow(unreachable_code, reason = "A hosted page has already returned.")]
             Ok(())
         }
     }
 }
 
-/// The browser's media APIs, behind one script installed on first use.
-#[cfg(all(target_arch = "wasm32", not(feature = "hosted-page")))]
-mod web {
-    use wasm_bindgen::JsCast;
-
-    /// `window.__g3media`: the player is found the way the native plugins
-    /// find it, and the system controls drive it the same way.
-    const INSTALL: &str = r#"
+/// `window.__g3media`, the page side of the browser and desktop builds: the
+/// player is found the way the native plugins find it, and the system's media
+/// controls drive it the same way. A function body that returns the object.
+#[cfg(any(all(target_arch = "wasm32", not(feature = "hosted-page")), desktop))]
+const PAGE_SCRIPT: &str = r#"
       if (window.__g3media) return window.__g3media;
       const player = () => document.querySelector('[data-g3-media] video, video[data-g3-media]');
       const marker = () => document.querySelector('[data-g3-media]');
@@ -354,9 +348,20 @@ mod web {
       return media;
     "#;
 
+#[cfg(all(target_arch = "wasm32", not(feature = "hosted-page")))]
+use web::call as page_call;
+
+#[cfg(desktop)]
+use desktop::call as page_call;
+
+/// The browser's media APIs, behind one script installed on first use.
+#[cfg(all(target_arch = "wasm32", not(feature = "hosted-page")))]
+mod web {
+    use wasm_bindgen::JsCast;
+
     /// Runs one of the script's functions with `args`.
     pub(super) fn call(method: &str, args: serde_json::Value) -> Result<(), String> {
-        let media = crate::web::run("", INSTALL, &[])?;
+        let media = crate::web::run("", super::PAGE_SCRIPT, &[])?;
         let function = js_sys::Reflect::get(&media, &method.into())
             .map_err(|_| format!("The media script has no {method}"))?;
         let function: js_sys::Function = function
@@ -368,5 +373,28 @@ mod web {
             .call1(&media, &args)
             .map(|_| ())
             .map_err(|error| crate::web::describe(&format!("Media {method} failed"), &error))
+    }
+}
+
+/// A desktop app's page runs in the system WebView (WebView2, WKWebView,
+/// WebKitGTK), whose Media Session already reaches the desktop's media
+/// controls, so desktop runs the browser's script inside the page.
+#[cfg(desktop)]
+mod desktop {
+    /// Runs one of the page script's functions with `args`, through the
+    /// Dioxus document of the calling component. Outside a running Dioxus app
+    /// there is no page to reach, and that is an error.
+    pub(super) fn call(method: &str, args: serde_json::Value) -> Result<(), String> {
+        if dioxus::dioxus_vdom::Runtime::try_current().is_none() {
+            return Err(format!(
+                "Media {method} needs a running Dioxus app: call it from a component or a handler"
+            ));
+        }
+        let method = serde_json::Value::String(method.to_string());
+        dioxus::document::eval(&format!(
+            "(() => {{ {} }})()[{method}]({args});",
+            super::PAGE_SCRIPT
+        ));
+        Ok(())
     }
 }

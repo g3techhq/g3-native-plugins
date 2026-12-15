@@ -62,11 +62,15 @@ pub struct FirebaseOptions {
 /// through.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[non_exhaustive]
 pub enum PushService {
     /// Apple Push Notification service: an iOS device token, hex encoded.
     Apns,
     /// Firebase Cloud Messaging: an Android registration token.
     Fcm,
+    /// Web Push: the browser's `PushSubscription` as JSON (`endpoint` and
+    /// `keys`), which a server sends to with its VAPID key.
+    WebPush,
 }
 
 /// The address a server pushes to for this install.
@@ -215,7 +219,11 @@ const SERVICE: PushService = PushService::Fcm;
 #[cfg(target_os = "ios")]
 const SERVICE: PushService = PushService::Apns;
 
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[cfg(not(any(
+    target_os = "android",
+    target_os = "ios",
+    all(target_arch = "wasm32", not(feature = "hosted-page"))
+)))]
 const UNAVAILABLE: &str = "Push notifications are not available here";
 
 #[cfg(any(target_os = "android", target_os = "ios"))]
@@ -303,10 +311,26 @@ impl PushNotifications {
         Self
     }
 
-    /// Whether the app can register for push: Android (FCM) and iOS (APNs).
-    /// Elsewhere `register` and `next_event` answer `Err`.
+    /// Whether the app can register for push: Android (FCM), iOS (APNs) and
+    /// a browser (Web Push). Elsewhere `register` answers `Err` and
+    /// `next_event` waits forever.
     pub const fn is_supported(&self) -> bool {
-        cfg!(any(target_os = "android", target_os = "ios"))
+        cfg!(any(
+            target_os = "android",
+            target_os = "ios",
+            all(target_arch = "wasm32", not(feature = "hosted-page"))
+        ))
+    }
+
+    /// The app's VAPID public key (URL-safe base64), which Web Push
+    /// subscribes with. Call it once at startup, on every platform; it is
+    /// used only in a browser.
+    pub fn set_web_push_key(&self, key: &str) {
+        #[cfg(all(target_arch = "wasm32", not(feature = "hosted-page")))]
+        web::set_key(key);
+
+        #[cfg(not(all(target_arch = "wasm32", not(feature = "hosted-page"))))]
+        let _ = key;
     }
 
     /// Start listening for taps on pushes and, on iOS, for the token. Call it
@@ -320,6 +344,8 @@ impl PushNotifications {
             #[cfg(target_os = "ios")]
             prepareFromRust(plugin)?;
         }
+        #[cfg(all(target_arch = "wasm32", not(feature = "hosted-page")))]
+        web::prepare()?;
         Ok(())
     }
 
@@ -331,7 +357,17 @@ impl PushNotifications {
     /// `firebase` is required on Android unless the app bundles its own
     /// Firebase configuration, and ignored on iOS.
     pub async fn register(&self, firebase: Option<&FirebaseOptions>) -> Result<PushToken, String> {
-        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        #[cfg(all(target_arch = "wasm32", not(feature = "hosted-page")))]
+        {
+            let _ = firebase;
+            web::register().await
+        }
+
+        #[cfg(not(any(
+            target_os = "android",
+            target_os = "ios",
+            all(target_arch = "wasm32", not(feature = "hosted-page"))
+        )))]
         {
             let _ = firebase;
             Err(UNAVAILABLE.to_string())
@@ -360,6 +396,9 @@ impl PushNotifications {
     /// Stop receiving pushes: the token is invalidated, and a later
     /// [`register`](PushNotifications::register) gets a new one.
     pub fn unregister(&self) -> Result<(), String> {
+        #[cfg(all(target_arch = "wasm32", not(feature = "hosted-page")))]
+        web::unregister();
+
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         return Ok(());
 
@@ -377,7 +416,14 @@ impl PushNotifications {
     /// The last token this install received, if any. Answers at once from
     /// what is stored; [`register`](PushNotifications::register) asks for one.
     pub fn token(&self) -> Result<Option<PushToken>, String> {
-        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        #[cfg(all(target_arch = "wasm32", not(feature = "hosted-page")))]
+        return Ok(web::token());
+
+        #[cfg(not(any(
+            target_os = "android",
+            target_os = "ios",
+            all(target_arch = "wasm32", not(feature = "hosted-page"))
+        )))]
         return Ok(None);
 
         #[cfg(any(target_os = "android", target_os = "ios"))]
@@ -398,9 +444,19 @@ impl PushNotifications {
     /// oldest first, otherwise when the next one arrives. Call it in a loop to
     /// handle them all.
     pub async fn next_event(&self) -> Result<PushEvent, String> {
+        #[cfg(all(target_arch = "wasm32", not(feature = "hosted-page")))]
+        {
+            web::prepare()?;
+            crate::notify::next("push_notifications", "event", web::take).await
+        }
+
         // Nothing ever arrives here: a stream with nothing in it, which a
         // loop around it waits on rather than spins.
-        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        #[cfg(not(any(
+            target_os = "android",
+            target_os = "ios",
+            all(target_arch = "wasm32", not(feature = "hosted-page"))
+        )))]
         return std::future::pending().await;
 
         #[cfg(any(target_os = "android", target_os = "ios"))]
@@ -408,6 +464,176 @@ impl PushNotifications {
             let plugin = plugin()?;
             crate::notify::next("push_notifications", "event", || take_event(plugin)).await
         }
+    }
+}
+
+/// Web Push: the service worker this crate ships, a subscription made with
+/// the app's VAPID key, and the worker's messages as events.
+#[cfg(all(target_arch = "wasm32", not(feature = "hosted-page")))]
+mod web {
+    use super::{PushEvent, PushService, PushToken};
+    use std::collections::VecDeque;
+    use std::sync::{Mutex, PoisonError};
+    use wasm_bindgen::{JsValue, closure::Closure};
+
+    /// The worker, bundled by `dx` beside the app.
+    const WORKER: manganis::Asset = manganis::asset!("/src/web/push-sw.js");
+
+    static KEY: Mutex<Option<String>> = Mutex::new(None);
+    static TOKEN: Mutex<Option<String>> = Mutex::new(None);
+    static EVENTS: Mutex<VecDeque<PushEvent>> = Mutex::new(VecDeque::new());
+    static LISTENING: Mutex<bool> = Mutex::new(false);
+
+    pub(super) fn set_key(key: &str) {
+        *KEY.lock().unwrap_or_else(PoisonError::into_inner) = Some(key.to_string());
+    }
+
+    fn push(event: PushEvent) {
+        EVENTS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push_back(event);
+        crate::notify::wake("push_notifications", "event");
+    }
+
+    pub(super) fn take() -> Result<Option<PushEvent>, String> {
+        Ok(EVENTS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pop_front())
+    }
+
+    pub(super) fn token() -> Option<PushToken> {
+        TOKEN
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+            .map(|token| PushToken {
+                service: PushService::WebPush,
+                token,
+            })
+    }
+
+    /// Listen for the worker's messages. A page the worker opened for a click
+    /// gets that click once it listens: the browser holds the message until
+    /// then.
+    pub(super) fn prepare() -> Result<(), String> {
+        let mut listening = LISTENING.lock().unwrap_or_else(PoisonError::into_inner);
+        if *listening {
+            return Ok(());
+        }
+        let received = Closure::<dyn FnMut(String)>::new(|message: String| {
+            let Ok(message) = serde_json::from_str::<serde_json::Value>(&message) else {
+                return;
+            };
+            let data = message
+                .get("data")
+                .and_then(|data| data.as_object())
+                .cloned()
+                .unwrap_or_default();
+            let text = |key: &str| {
+                message
+                    .get(key)
+                    .and_then(|value| value.as_str())
+                    .map(str::to_owned)
+            };
+            match message.get("g3push").and_then(|kind| kind.as_str()) {
+                Some("message") => push(PushEvent::Message {
+                    data,
+                    title: text("title"),
+                    body: text("body"),
+                }),
+                Some("opened") => push(PushEvent::Opened {
+                    action_id: text("actionId").unwrap_or_else(|| "tap".into()),
+                    data,
+                }),
+                _ => {}
+            }
+        });
+        crate::web::run(
+            "received",
+            "if (!('serviceWorker' in navigator)) return;
+             navigator.serviceWorker.addEventListener('message', (event) => {
+               if (event.data && event.data.g3push) received(JSON.stringify(event.data));
+             });
+             navigator.serviceWorker.startMessages();",
+            &[received.as_ref().clone()],
+        )?;
+        received.forget();
+        *listening = true;
+        Ok(())
+    }
+
+    pub(super) async fn register() -> Result<PushToken, String> {
+        prepare()?;
+        let key = KEY
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+            .ok_or("Web Push needs the app's VAPID public key: call set_web_push_key first")?;
+        let subscription = crate::web::settle(
+            "worker, key",
+            "return (async () => {
+             if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+               throw new Error('this browser has no Web Push (it needs HTTPS)');
+             }
+             // The worker lives with the app's assets, so its scope does not
+             // cover the page and `serviceWorker.ready` would never settle; push
+             // needs no page in scope, only the worker active.
+             const registration = await navigator.serviceWorker.register(worker);
+             const pending = registration.installing ?? registration.waiting;
+             if (!registration.active && pending) {
+               await new Promise((resolve) => {
+                 pending.addEventListener('statechange', () => {
+                   if (pending.state === 'activated' || pending.state === 'redundant') resolve();
+                 });
+               });
+             }
+             const permission = await Notification.requestPermission();
+             if (permission !== 'granted') throw new Error('notification permission was ' + permission);
+             const padded = key + '='.repeat((4 - key.length % 4) % 4);
+             const raw = atob(padded.replace(/-/g, '+').replace(/_/g, '/'));
+             const applicationServerKey = Uint8Array.from(raw, (c) => c.charCodeAt(0));
+             const subscription = (await registration.pushManager.getSubscription())
+               ?? (await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey }));
+             return JSON.stringify(subscription);
+             })();",
+            &[JsValue::from_str(&WORKER.to_string()), JsValue::from_str(&key)],
+        )
+        .await;
+        let subscription = match subscription {
+            Ok(subscription) => subscription.as_string().unwrap_or_default(),
+            Err(error) => {
+                let error = crate::web::describe("Web Push registration failed", &error);
+                push(PushEvent::RegistrationFailed(error.clone()));
+                return Err(error);
+            }
+        };
+        let changed = {
+            let mut stored = TOKEN.lock().unwrap_or_else(PoisonError::into_inner);
+            let changed = stored.as_deref() != Some(subscription.as_str());
+            *stored = Some(subscription.clone());
+            changed
+        };
+        let token = PushToken {
+            service: PushService::WebPush,
+            token: subscription,
+        };
+        if changed {
+            push(PushEvent::Token(token.clone()));
+        }
+        Ok(token)
+    }
+
+    pub(super) fn unregister() {
+        *TOKEN.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        let _ = crate::web::run(
+            "worker",
+            "navigator.serviceWorker?.getRegistration(worker)
+               .then((registration) => registration?.pushManager.getSubscription())
+               .then((subscription) => subscription?.unsubscribe());",
+            &[JsValue::from_str(&WORKER.to_string())],
+        );
     }
 }
 
