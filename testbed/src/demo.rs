@@ -10,6 +10,7 @@ mod style;
 
 use dioxus::prelude::*;
 use g3_native_plugins::{NativePlugins, NativePluginsProvider, NotificationEvent};
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// One screen per plugin, in the order the home list shows them.
@@ -145,6 +146,11 @@ pub struct Inbox {
 }
 
 pub fn now_ms() -> u64 {
+    // A browser has no system clock for std: ask JavaScript.
+    #[cfg(target_arch = "wasm32")]
+    return js_sys::Date::now() as u64;
+
+    #[cfg(not(target_arch = "wasm32"))]
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|elapsed| elapsed.as_millis() as u64)
@@ -158,8 +164,12 @@ const HOME_KEY: &str = "home";
 /// The platform named on the home screen.
 pub const PLATFORM: &str = if cfg!(target_os = "ios") {
     "iOS"
-} else {
+} else if cfg!(target_os = "android") {
     "Android"
+} else if cfg!(target_arch = "wasm32") {
+    "Web"
+} else {
+    "Desktop"
 };
 
 #[component]

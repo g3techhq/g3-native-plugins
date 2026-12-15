@@ -29,6 +29,9 @@ g3-native-plugins = { path = "..", features = [
     "updater",
 ] }
 
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = "0.3"
+
 [features]
 default = ["mobile"]
 # Open on the demo screens recorded for the README's videos instead of the
