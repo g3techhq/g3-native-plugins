@@ -679,27 +679,34 @@ Then ask at runtime, which Android requires separately from declaring it:
 ```rust,ignore
 use g3_native_plugins::{NativePlugins, PermissionState, PositionOptions};
 
-let mut plugins = use_context::<NativePlugins>();
+#[cfg(any(target_os = "android", target_os = "ios"))]
+let geolocation = use_context::<NativePlugins>().geolocation;
 
-// Prompt, then poll check_permissions for the answer.
-plugins.geolocation.write().request_permissions()?;
-
-// Ask once...
-plugins.geolocation.write().start_position_request(PositionOptions::default())?;
-
-// ...and poll wherever the UI updates.
-if let Ok(Some(position)) = plugins.geolocation.write().poll_position() {
-    println!("{}, {}", position.coords.latitude, position.coords.longitude);
-}
+#[cfg(any(target_os = "android", target_os = "ios"))]
+spawn(async move {
+    // Resolves once the user has answered the prompt.
+    let permissions = geolocation.request_permissions().await?;
+    if permissions.location == PermissionState::Granted
+        || permissions.coarse_location == PermissionState::Granted
+    {
+        // Resolves with a fix, or an error once `timeout` passes.
+        let position = geolocation.current_position(PositionOptions::default()).await?;
+        println!("{}, {}", position.coords.latitude, position.coords.longitude);
+    }
+    Ok::<_, String>(())
+});
 ```
 
-Requests are started and polled rather than awaited, because a fix takes
-seconds and arrives on a platform callback. Blocking the caller would stall a
-Dioxus effect thread for the duration, and on iOS it would not work at all:
-`CLLocationManager` delivers on the main queue, which a blocked worker thread
-is not. Permission results are polled for the same reason — the answer comes
-back through `onRequestPermissionsResult`, an Activity callback a library
-cannot override from outside, so `check_permissions()` is the way to read it.
+`request_permissions` and `current_position` are `async fn`s that end when the
+platform answers: the native side tells Rust when it has stored the result, so
+nothing blocks a thread and nothing polls. With nothing to ask (already
+granted, or refused for good) `request_permissions` answers at once with the
+state as it is; `check_permissions()` reads it without prompting. A cached fix
+no older than `maximum_age` answers at once; otherwise the platform is asked
+for a fresh one, for up to `timeout` milliseconds. A position request made
+while another is in flight replaces it, and both futures get the newer answer.
+`location_state()` says whether one is in flight. On Android 12+ the user can
+grant approximate location alone, which `coarse_location` reports.
 
 Android fixes come from the platform `LocationManager`, not Google's fused
 provider. The fused provider gives better results for less battery, but only by
@@ -708,8 +715,9 @@ not a trade a library should make for its consumers. An app that wants it can
 still use it directly.
 
 The web build is inert rather than wrapping `navigator.geolocation`: a page can
-call that itself, and routing it through here would put a browser permission
-prompt behind an API shaped for native asynchrony. macOS is inert too.
+call that itself. There `check_permissions` and `request_permissions` report
+`Prompt`, and `current_position` answers `Err` at once pointing to
+`navigator.geolocation`. Desktop is inert the same way.
 
 ## Deep Links
 
