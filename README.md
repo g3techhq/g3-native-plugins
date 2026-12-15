@@ -912,7 +912,13 @@ What the plugins tell the page, both platforms alike:
   foreground, so a page can resume a player the system paused, and
   `g3mediapictureinpicturechange` (`detail.active`) as picture-in-picture
   starts and ends. On Android `<html data-android-pip>` is set for the
-  duration, for CSS; on iOS `<html data-ios-app>` is set by `prepare`.
+  duration (to `"true"`), and the plugin's own stylesheet uses it to draw
+  only the `data-g3-media` element, on black, with its video filling the
+  picture-in-picture window. What the page hides inside it with
+  `display: none` stays hidden; to change the rest, a page needs `!important`
+  rules of higher specificity. The event fires once per change, however
+  often `prepare` is called. On iOS `<html data-ios-app>` is set by
+  `prepare`.
 - A system control that plays or pauses sets `video.__g3PlaybackIntent` to
   `true` or `false` first, so the page can tell the user's choice from a
   pause the browser made on its own.

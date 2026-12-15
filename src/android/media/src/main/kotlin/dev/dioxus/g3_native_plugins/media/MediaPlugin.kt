@@ -15,6 +15,9 @@ import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.Icon
 import android.media.MediaMetadata
 import android.media.session.MediaSession
@@ -77,6 +80,34 @@ class MediaPlugin(private val activity: Activity) {
                 "return {position:v.currentTime||0," +
                 "duration:Number.isFinite(v.duration)?v.duration:0," +
                 "rate:v.playbackRate||1,title:d.title||'',artist:d.artist||d.channel||'',artwork:art};})()"
+
+        /// Android shrinks the whole Activity into the picture-in-picture
+        /// window, and the WebView with it: without this the window showed
+        /// the entire page scaled down. While `<html data-android-pip>` is
+        /// set, only the marked player is drawn, filling the window on black,
+        /// with its video centered in it; the video's own controls give way to
+        /// the window's actions. Everything inside the marked element stays
+        /// visible (an iframe, artwork, captions), and whatever the page hides
+        /// with `display: none` stays hidden. A page overrides the rest only
+        /// with `!important` rules of higher specificity.
+        private const val PIP_STYLE_CSS =
+            "html[data-android-pip],html[data-android-pip] body{background:#000!important;overflow:hidden!important}" +
+                "html[data-android-pip] body *{visibility:hidden!important}" +
+                "html[data-android-pip] *:has([data-g3-media]),html[data-android-pip] [data-g3-media] *:has(video){" +
+                "transform:none!important;filter:none!important;contain:none!important;will-change:auto!important}" +
+                "html[data-android-pip] [data-g3-media],html[data-android-pip] [data-g3-media] *{visibility:visible!important}" +
+                "html[data-android-pip] [data-g3-media],html[data-android-pip] [data-g3-media] video{" +
+                "position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;" +
+                "max-width:none!important;max-height:none!important;margin:0!important;border-radius:0!important;" +
+                "background-color:#000!important;transform:none!important}" +
+                "html[data-android-pip] [data-g3-media]{z-index:2147483647!important}" +
+                "html[data-android-pip] [data-g3-media] video,html[data-android-pip] video[data-g3-media]{object-fit:contain!important}" +
+                "html[data-android-pip] video::-webkit-media-controls{display:none!important}"
+
+        private const val PIP_STYLE_SCRIPT =
+            "(() => { if(document.getElementById('g3-media-pip-style'))return;" +
+                "const s=document.createElement('style');s.id='g3-media-pip-style';" +
+                "s.textContent='$PIP_STYLE_CSS';(document.head||document.documentElement).prepend(s);})();"
     }
 
     private var commandReceiver: BroadcastReceiver? = null
@@ -109,17 +140,117 @@ class MediaPlugin(private val activity: Activity) {
         return null
     }
 
-    private fun setPictureInPictureDomState(active: Boolean) {
+    /// What the page was last told, so a resume can correct a stale state.
+    private var pipDomActive = false
+
+    /// Brings the page in line with the Activity. The event goes out only on
+    /// a real change: a page's handler (one may recover playback) must
+    /// run once per edge, though the mode listener, a resume and every `prepare`
+    /// (a hosted app's host calls it before each media call) all land here.
+    /// The attribute and stylesheet are set again regardless, for a page that
+    /// reloaded meanwhile.
+    private fun syncPictureInPictureDomState(
+        active: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            activity.isInPictureInPictureMode,
+    ) {
+        setPictureInPictureDomState(active, announce = active != pipDomActive)
+    }
+
+    /// Picture-in-picture pauses the Activity but keeps it on screen, and wry
+    /// pauses its WebView with the Activity. With nothing playing to keep it
+    /// running, the paused WebView stopped drawing: the window kept the full
+    /// page as it was, though the page had been told to show only the video.
+    /// Posted, so it lands after wry's own pause whichever comes first.
+    /// Playback has its own resume (`scheduleWebPlaybackResume`), and a second
+    /// one would reset Chromium's audio clock.
+    private fun keepWebViewDrawingInPictureInPicture() {
+        val root = activity.window.decorView
+        root.post {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || !activity.isInPictureInPictureMode) {
+                return@post
+            }
+            if (playbackActive) return@post
+            findWebView(root)?.let { webView ->
+                webView.onResume()
+                webView.resumeTimers()
+            }
+        }
+    }
+
+    /// The window was closed, not expanded: pause the WebView again, as wry
+    /// would have, unless playback carries on in the background.
+    private fun pauseWebViewAfterPictureInPicture() {
+        if (activityResumed || playbackActive) return
+        findWebView(activity.window.decorView)?.onPause()
+    }
+
+    /// The window background while the WebView is hidden, to put back.
+    private var savedWindowBackground: Drawable? = null
+    private var pipRevealPending = false
+
+    /// Back to full screen, the window grows before the WebView has drawn a
+    /// frame at the new size: its last one, the small video, sat in the top
+    /// left of a white page (the theme's window and the WebView's own
+    /// background) until the page popped in. Show black instead, then fade
+    /// the page in once it has drawn.
+    private fun coverWebViewUntilRedrawn(webView: WebView) {
+        if (!pipRevealPending) {
+            savedWindowBackground = activity.window.decorView.background
+            activity.window.setBackgroundDrawable(ColorDrawable(Color.BLACK))
+        }
+        pipRevealPending = true
+        webView.animate().cancel()
+        webView.alpha = 0f
+    }
+
+    private fun revealWebView() {
+        if (!pipRevealPending) return
+        pipRevealPending = false
+        val restoreBackground = Runnable {
+            if (!pipRevealPending) {
+                activity.window.setBackgroundDrawable(savedWindowBackground)
+                savedWindowBackground = null
+            }
+        }
+        val webView = findWebView(activity.window.decorView)
+        if (webView == null) {
+            restoreBackground.run()
+            return
+        }
+        webView.animate().alpha(1f).setDuration(150).withEndAction(restoreBackground).start()
+    }
+
+    private fun setPictureInPictureDomState(active: Boolean, announce: Boolean) {
+        val leaving = pipDomActive && !active
+        pipDomActive = active
         val state = if (active) "true" else "false"
         val stateUpdate = if (active) {
             "document.documentElement.dataset.androidPip='true';"
         } else {
             "delete document.documentElement.dataset.androidPip;"
         }
-        val script = stateUpdate +
+        val event = if (announce) {
             "window.dispatchEvent(new CustomEvent('g3mediapictureinpicturechange'," +
-            "{detail:{active:$state}}))"
-        findWebView(activity.window.decorView)?.evaluateJavascript(script, null)
+                "{detail:{active:$state}}))"
+        } else {
+            ""
+        }
+        val script = PIP_STYLE_SCRIPT + stateUpdate + event
+        val webView = findWebView(activity.window.decorView) ?: return
+        if (!leaving) {
+            webView.evaluateJavascript(script, null)
+            return
+        }
+        coverWebViewUntilRedrawn(webView)
+        webView.evaluateJavascript(script) {
+            // Called once a frame with the page as it is now has been drawn.
+            webView.postVisualStateCallback(
+                SystemClock.uptimeMillis(),
+                object : WebView.VisualStateCallback() {
+                    override fun onComplete(requestId: Long) = revealWebView()
+                },
+            )
+        }
     }
 
     private fun notifyWebPlaybackResume() {
@@ -206,6 +337,7 @@ class MediaPlugin(private val activity: Activity) {
                 if (paused !== activity) return
                 activityResumed = false
                 if (playbackActive) scheduleWebPlaybackResume()
+                keepWebViewDrawingInPictureInPicture()
             }
 
             override fun onActivityStopped(stopped: Activity) {
@@ -214,6 +346,17 @@ class MediaPlugin(private val activity: Activity) {
 
             override fun onActivityResumed(resumed: Activity) {
                 if (resumed === activity) activityResumed = true
+                // Back from picture-in-picture to full screen. The mode
+                // listener normally said so already; if the page missed it,
+                // it must not go on showing only the video.
+                if (resumed === activity && pipDomActive) {
+                    activity.window.decorView.post { syncPictureInPictureDomState() }
+                }
+                // A closed window paused the WebView, and its draw callback
+                // waits for it. Never leave the page hidden for long.
+                if (resumed === activity && pipRevealPending) {
+                    activity.window.decorView.postDelayed({ revealWebView() }, 700)
+                }
                 if (resumed === activity && playbackActive) {
                     activity.window.decorView.post { notifyWebPlaybackResume() }
                 }
@@ -668,7 +811,12 @@ class MediaPlugin(private val activity: Activity) {
             val owner = activity as? ComponentActivity
             owner?.addOnPictureInPictureModeChangedListener { info ->
                 activity.runOnUiThread {
-                    setPictureInPictureDomState(info.isInPictureInPictureMode)
+                    if (info.isInPictureInPictureMode) {
+                        keepWebViewDrawingInPictureInPicture()
+                    } else {
+                        pauseWebViewAfterPictureInPicture()
+                    }
+                    syncPictureInPictureDomState(info.isInPictureInPictureMode)
                     if (info.isInPictureInPictureMode) updatePictureInPictureParams()
                 }
             }
@@ -699,9 +847,7 @@ class MediaPlugin(private val activity: Activity) {
             ensurePictureInPictureCallbacks()
             ensureActivityLifecycleCallbacks()
             ensureWindowVisibilityListener()
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                setPictureInPictureDomState(activity.isInPictureInPictureMode)
-            }
+            syncPictureInPictureDomState()
         }
     }
 

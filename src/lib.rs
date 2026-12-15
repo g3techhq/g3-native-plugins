@@ -1484,6 +1484,26 @@ mod tests {
         assert!(kotlin.contains("COMMAND_FORWARD"));
         assert!(kotlin.contains("dataset.androidPip"));
         assert!(kotlin.contains("g3mediapictureinpicturechange"));
+        // Picture-in-picture shows only the marked player's video, by a
+        // stylesheet keyed to the attribute, not by the app's own CSS.
+        assert!(kotlin.contains("g3-media-pip-style"));
+        assert!(
+            kotlin
+                .contains("html[data-android-pip] [data-g3-media] *{visibility:visible!important}")
+        );
+        assert!(kotlin.contains("html[data-android-pip] video[data-g3-media]"));
+        assert!(kotlin.contains("PIP_STYLE_SCRIPT + stateUpdate + event"));
+        // Apps key CSS on the exact value (Tawny: `[data-android-pip="true"]`).
+        assert!(kotlin.contains("dataset.androidPip='true'"));
+        assert!(kotlin.contains("delete document.documentElement.dataset.androidPip"));
+        // Once per edge: Tawny recovers playback on every event, and a hosted
+        // host calls `prepare` before each media call.
+        assert!(kotlin.contains("announce = active != pipDomActive"));
+        // A paused WebView does not redraw, so the window kept the full page.
+        assert!(kotlin.contains("fun keepWebViewDrawingInPictureInPicture()"));
+        // Back to full screen: black, not a stale frame on white, until drawn.
+        assert!(kotlin.contains("postVisualStateCallback"));
+        assert!(kotlin.contains("syncPictureInPictureDomState()"));
         assert!(kotlin.contains("g3mediaplaybackresume"));
         assert!(kotlin.contains("[data-g3-media] video, video[data-g3-media]"));
         assert!(!kotlin.to_lowercase().contains("tawny"));

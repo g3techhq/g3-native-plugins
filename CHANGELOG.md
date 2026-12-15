@@ -6,6 +6,22 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- `media`: Android picture-in-picture showed the whole page scaled down
+  instead of the video. While `<html data-android-pip>` is set, the plugin's
+  own stylesheet now draws only the `data-g3-media` element, on black, with
+  its video filling the window, so an app no longer needs CSS of its own.
+  Entering picture-in-picture with the video paused also left the window
+  showing the page as it was, because wry had paused the WebView with the
+  Activity; the plugin resumes it for the window and pauses it again if the
+  window is closed with nothing playing. Back to full screen, the page no
+  longer shows its last picture-in-picture frame in the top left of a white
+  window: the window stays black until the page has drawn, then fades it in.
+- `media`: `g3mediapictureinpicturechange` fires once per change. `prepare`
+  sent it again on every call, and a hosted app's host calls `prepare` before
+  each media call, so a page's handler ran again on every play or pause.
+
 ## [0.5.1] - 2026-12-15
 
 ### Fixed
