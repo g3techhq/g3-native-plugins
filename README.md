@@ -87,16 +87,16 @@ if geolocation.is_supported() {
 | `appearance` | yes | `None` | yes | yes | The system's dark-mode setting (`dark()`), which an Android WebView reports wrongly, and the system-bar icon color for an edge-to-edge page. A browser answers from `prefers-color-scheme`; Windows, macOS and GNOME from their own settings. `dark_changed()` follows changes on Android, Windows and the web. iOS answers `None`: its WebView already reports the theme to the page. |
 | `camera-microphone` | yes | yes | yes | allowed | Permission state and prompting around `getUserMedia`, and the Settings escape hatch. Not a capture API. A browser reads the Permissions API and prompts through `getUserMedia`; desktop WebViews ask for themselves, so there it reports `Granted`. |
 | `clipboard` | yes | yes | yes | yes | Copy plus a share sheet. Windows opens its own Share sheet; macOS and Linux have none here, so `share` copies. `has_share_sheet()` says which happened. On the web a refusal (no permission, no user gesture, a dismissed sheet) is an `Err`. |
-| `auth` | yes | yes | not yet | not yet | Google and Apple, each optionally bound to a server nonce. `GoogleClientIds` carries the web and iOS client ids, and the plugin uses the right one. Android: Google through Credential Manager; Apple's web sign-in in a Custom Tab, handed back by an App Link (`sign_in_with_apple_in_browser`). iOS: the Sign in with Apple sheet; Google in `ASWebAuthenticationSession` (authorization code + PKCE), never the app's WebView. |
+| `auth` | yes | yes | g3-auth | g3-auth | Google and Apple, each optionally bound to a server nonce. `GoogleClientIds` carries the web and iOS client ids, and the plugin uses the right one. Android: Google through Credential Manager; Apple's web sign-in in a Custom Tab, handed back by an App Link (`sign_in_with_apple_in_browser`). iOS: the Sign in with Apple sheet; Google in `ASWebAuthenticationSession` (authorization code + PKCE), never the app's WebView. In a browser, sign-in is a redirect through the app's server, which g3-auth's `GoogleSignIn` and `AppleSignIn` run on every platform; this plugin's calls answer `Err` there. |
 | `external-url` | yes | yes | yes | yes | Opens the system browser, or the app for the URL's scheme. Windows, macOS and Linux use the desktop's own handler, and refuse paths and `file:` URLs. The web opens a new tab. |
-| `geolocation` | yes | yes | yes | not yet | Permission prompt and an awaited position fix. A browser uses the Geolocation API (HTTPS only). |
+| `geolocation` | yes | yes | yes | Windows | Permission prompt and an awaited position fix. A browser uses the Geolocation API (HTTPS only); Windows its location service, under "Let desktop apps access your location". macOS and Linux not yet. |
 | `back-button` | yes | yes | browser's | no | The back *event*, whatever raises it: Android's system back, an iOS left-edge swipe. A browser keeps its own Back. |
 | `deep-links` | yes | yes | router's | not yet | Receives the URL a universal link, App Link, or custom scheme opened the app with, through an awaited `next_link()`. In a browser the router already has the URL. |
 | `in-app-purchases` | yes | yes | no store | no store | Products, purchases, subscriptions, and restore. Play Billing and StoreKit 2. |
 | `safe-area` | yes | `env()` | `env()` | n/a | The status bar, cutout and gesture-bar insets of an edge-to-edge page, as CSS variables g3-ui reads; and hiding the system bars. Started by the provider. Only Android needs it; iOS and browsers report `env(safe-area-inset-*)` correctly. |
-| `storage` | yes | yes | yes\* | yes\*\* | Key-value storage. Keystore AES-GCM / Keychain. \*Web is `localStorage` and **not** encrypted. \*\*Windows and macOS: AES-GCM in a file under a key Credential Manager or the Keychain keeps; Linux reports an error for now. |
+| `storage` | yes | yes | yes\* | yes\*\* | Key-value storage. Keystore AES-GCM / Keychain. \*Web is `localStorage` and **not** encrypted. \*\*AES-GCM in a file under a key Credential Manager (Windows), the Keychain (macOS) or the Secret Service (Linux: GNOME Keyring, KWallet) keeps; a Linux session without a Secret Service reports an error. |
 | `media` | yes | yes | yes | not yet | Background playback, the system's media controls, and Now Playing metadata, from the player's `data-*` attributes. A browser uses the Media Session API and its own picture-in-picture. On iOS a `<video>` plays on after the app leaves the foreground only in picture-in-picture. |
-| `notifications` | yes | yes | not yet | not yet | Local notifications: now or scheduled, buttons and replies, Android channels. |
+| `notifications` | yes | yes | yes | yes | Local notifications: now or scheduled, buttons and replies, Android channels. A browser uses the Notification API (text only, desktop browsers; Android Chrome refuses page notifications), desktop Windows toasts, macOS Notification Center or the freedesktop service, with buttons. Off mobile a schedule fires only while the app runs. |
 | `foreground-service` | yes | no | no | no | An ongoing notification whose foreground service keeps the app running, so its buttons work from the background. Turns on `notifications`. |
 | `push-notifications` | yes | yes | not yet | not yet | Remote push: FCM on Android, APNs on iOS. Turns on `notifications`. |
 | `updater` | yes | yes | deploy | yes | Signed updates of the installed app, from a Tauri-style update server, or the store page for a store build. Android installs the APK with `updater-install`; Windows, macOS and Linux install too; iOS opens an ad hoc or enterprise install link. A web build is updated by deploying it. See [App updates](#app-updates). |
@@ -303,8 +303,16 @@ sign-in, `Ok(None)` the user backing out, and `Err` a failure with the
 platform's reason. Every target has all four functions, so call sites build
 everywhere; a flow a platform does not have answers `Err` at once saying so
 (`sign_in_with_apple` is iOS only, `sign_in_with_apple_in_browser` Android
-only, and macOS and a plain browser have none). A hosted page forwards each
+only, and desktop and a plain browser have none). A hosted page forwards each
 call to its host. Starting a sign-in while another is open replaces it.
+
+**For sign-in on every platform, use g3-auth's `GoogleSignIn` and
+`AppleSignIn`.** In a browser, sign-in is a redirect through the app's own
+server: Google's rendered button and Apple's web sign-in post their token to
+a callback route, which g3-auth serves, and only those flows show Google's
+real button and survive the browser suppressing One Tap. This plugin is the
+native half those components use on Android and iOS; `is_supported()` is
+`false` where it has no flow.
 
 Google sign-in yields the ID token directly, on both platforms. Apple on iOS
 requires a fresh state and nonce issued and stored by your server before every
@@ -530,8 +538,10 @@ Three things to know:
   any script on the origin. It is there so one call site works everywhere, not
   because it is equivalent — anything that would matter if it leaked does not
   belong in a web build of this.
-- **Linux returns an error from every call** for now
-  (`is_supported()` is `false` there), rather than an inert no-op. A `set` that silently discarded and a
+- **Without a key store, every call returns an error**, rather than an
+  inert no-op: a Linux session with no Secret Service running (a server, a
+  bare window manager) and the BSDs. On Linux the key lives in the Secret
+  Service (GNOME Keyring, KWallet), the values in an AES-GCM file beside it. A `set` that silently discarded and a
   `get` that always answered `None` would look like a working cache while
   losing data.
 
@@ -804,8 +814,12 @@ position (a cached one will do) and reports whether the browser allowed it.
 its first read says `Prompt` until the browser has answered. Each request
 there runs on its own rather than replacing the one in flight.
 
-Desktop has no implementation yet: `is_supported()` is `false`, permissions
-read `Prompt`, and `current_position` answers `Err` at once.
+On Windows the same calls use the Windows location service. Windows does not
+prompt a desktop app: the answer is the "Let desktop apps access your
+location" switch in Settings > Privacy & security > Location, which
+`check_permissions` reads and a refusal names. macOS and Linux have no
+implementation yet: `is_supported()` is `false` there, permissions read
+`Prompt`, and `current_position` answers `Err` at once.
 
 ## Deep Links
 
@@ -1105,8 +1119,25 @@ nothing is lost for want of a listener, and the native side wakes
 `check_permissions`, `show`, `pending` and `active` are `async fn`s because
 iOS answers them only through completion handlers; Android answers at once.
 Cancelling, removing, channels and action types answer at once on both and
-stay synchronous. The web and desktop builds are inert: commands do nothing,
-lists are empty, and `request_permissions` and `next_event` fail at once.
+stay synchronous.
+
+The same code runs in a browser and on desktop, where the app shows the
+notifications itself: the browser's Notification API, and Windows toasts,
+macOS Notification Center or the freedesktop notification service through
+`notify-rust`. A click comes back through `next_event()` as the same `tap`
+action, and a delivery as `Received`. What differs there:
+
+- **A schedule fires only while the app runs.** There is no system alarm to
+  hand it to, so the app keeps the timer.
+- **A browser page shows text only.** Buttons and replies need a service
+  worker, and Android Chrome refuses page notifications altogether, so there
+  `show` answers `Err`. `request_permissions` raises the browser's prompt.
+- **Desktop shows buttons** and reports which was pressed, but has no reply
+  field. Desktop apps need no permission (macOS asks the user itself the
+  first time). On Windows an app without its own registered app id shows
+  its toasts under "Windows PowerShell".
+- Channels and the foreground service are Android's own, and do nothing
+  elsewhere.
 
 Things each platform imposes:
 

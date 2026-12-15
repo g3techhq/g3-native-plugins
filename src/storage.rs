@@ -42,8 +42,9 @@ unsafe extern "Swift" {
 ///
 /// Values are held by the platform's own secret store: the Keychain on iOS, and
 /// on Android AES-GCM under a key the hardware-backed Keystore will not hand
-/// out. On Windows and macOS, values in a file of the app's, encrypted with a
-/// key the system keeps (Credential Manager, the Keychain); see
+/// out. On Windows, macOS and Linux, values in a file of the app's, encrypted
+/// with a key the system keeps (Credential Manager, the Keychain, the
+/// desktop's Secret Service such as GNOME Keyring or KWallet); see
 /// `storage_desktop`. `localStorage` on the web, which is **not** encrypted and
 /// is readable by any script on the origin — see below.
 ///
@@ -80,14 +81,15 @@ unsafe extern "Swift" {
 /// unlocked the device at least once, but never while it has never been
 /// unlocked.
 ///
-/// # Linux returns an error
+/// # Without a key store, an error
 ///
 /// Every other plugin here compiles to an inert no-op where a platform is not
 /// implemented, because nothing happening is an acceptable outcome for a share
 /// sheet or a back gesture. It is not acceptable for a store: a `set` that
 /// silently discarded and a `get` that always returned `None` would look like a
-/// working cache and lose data. On Linux (and any other desktop without a
-/// store) every call reports an error instead.
+/// working cache and lose data. So a Linux session with no Secret Service
+/// running (a server, a bare window manager), and the BSDs, report an error
+/// from every call instead.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct KeyValueStore;
 
@@ -101,20 +103,22 @@ impl KeyValueStore {
         Self
     }
 
-    /// Whether values are stored: Android, iOS, Windows, macOS and a browser
-    /// (`localStorage`, **not encrypted**). Linux answers `Err` for now.
+    /// Whether values are stored: Android, iOS, Windows, macOS, Linux (under
+    /// the desktop's Secret Service) and a browser (`localStorage`, **not
+    /// encrypted**).
     pub const fn is_supported(&self) -> bool {
         cfg!(any(
             target_arch = "wasm32",
             target_os = "android",
             target_os = "ios",
             windows,
-            target_os = "macos"
+            target_os = "macos",
+            target_os = "linux"
         ))
     }
 
     /// Open the store, creating its encryption key if this is the first run.
-    /// Nothing to open on the web; an error on Linux.
+    /// Nothing to open on the web.
     pub fn prepare(&self) -> Result<(), String> {
         backend::prepare()
     }
@@ -426,7 +430,7 @@ mod backend {
 }
 
 /// The encrypted file `storage_desktop` keeps.
-#[cfg(all(desktop, any(windows, target_os = "macos")))]
+#[cfg(all(desktop, any(windows, target_os = "macos", target_os = "linux")))]
 mod backend {
     pub(super) use crate::storage_desktop::{clear, get, keys, remove, set};
 
@@ -450,11 +454,11 @@ mod backend {
     }
 }
 
-/// No store yet (Linux): every call says so rather than pretending to work.
-#[cfg(all(desktop, not(any(windows, target_os = "macos"))))]
+/// No store yet (the BSDs): every call says so rather than pretending to work.
+#[cfg(all(desktop, not(any(windows, target_os = "macos", target_os = "linux"))))]
 mod backend {
     fn unimplemented<T>() -> Result<T, String> {
-        Err("Secure storage is not implemented on Linux".to_string())
+        Err("Secure storage is not implemented on this system".to_string())
     }
 
     pub(super) fn prepare() -> Result<(), String> {

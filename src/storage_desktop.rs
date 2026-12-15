@@ -1,7 +1,8 @@
-//! The key-value store on Windows and macOS, built like Android's: the values in
-//! a file of the app's, each encrypted with AES-256-GCM, under a key the
-//! operating system keeps (Windows Credential Manager, the macOS Keychain). The
-//! file alone reveals nothing; the key never leaves the system's store.
+//! The key-value store on Windows, macOS and Linux, built like Android's: the
+//! values in a file of the app's, each encrypted with AES-256-GCM, under a key
+//! the operating system keeps (Windows Credential Manager, the macOS Keychain,
+//! the Secret Service on Linux). The file alone reveals nothing; the key never
+//! leaves the system's store.
 //!
 //! The file is `<local data>/<app>/g3-storage.json`, where `<app>` is the
 //! executable's name: `%LOCALAPPDATA%\tawny\` for `tawny.exe`.

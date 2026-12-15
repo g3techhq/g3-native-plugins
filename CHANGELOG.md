@@ -29,6 +29,17 @@ Plugins aim to run everywhere from one call site, with no `cfg` in the app.
   page gets the same `g3mediapictureinpicturechange` event.
   `set_orientation` and `set_system_bars_hidden` use Screen Orientation and
   fullscreen.
+- `notifications` in a browser and on desktop. The browser uses the
+  Notification API (text only; Android Chrome refuses page notifications),
+  desktop Windows toasts, macOS Notification Center or the freedesktop
+  service through `notify-rust`, with buttons. A click comes back through
+  `next_event()` as the same `tap` action. Off mobile a schedule is a timer
+  the app keeps, so it fires only while the app runs.
+- `geolocation` on Windows, through the Windows location service. A refusal
+  names the "Let desktop apps access your location" setting.
+- `storage` on Linux: the same AES-GCM file as Windows and macOS, under a key
+  the Secret Service (GNOME Keyring, KWallet) keeps, reached over D-Bus in
+  pure Rust. A session without a Secret Service reports an error, as before.
 - `is_supported()` on every plugin handle, so an app can hide what a
   platform lacks without checking the target.
 - `auth`: `GoogleClientIds`, the web and iOS client ids in one value.
@@ -43,6 +54,9 @@ Plugins aim to run everywhere from one call site, with no `cfg` in the app.
 
 ### Changed
 
+- The README points browser and desktop sign-in to g3-auth's `GoogleSignIn`
+  and `AppleSignIn`, which run a server redirect there; this plugin's
+  sign-in calls stay Android and iOS (and a hosted page's host).
 - The README's examples and the support matrix no longer use `cfg`: every
   handle and call already existed on every target, the server included. The
   matrix gains a desktop column.

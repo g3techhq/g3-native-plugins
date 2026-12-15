@@ -398,10 +398,16 @@ pub struct Action {
 /// [`active`](Notifications::active) are `async fn`s. Android answers them at
 /// once. The rest answer at once on both and stay synchronous.
 ///
-/// The web and desktop builds are inert, so callers need no cfg of their own:
-/// commands do nothing, lists are empty, permission reads
-/// [`PermissionState::Prompt`], and a permission request or
-/// [`next_event`](Notifications::next_event) fails at once saying so.
+/// The same calls work in a browser and on desktop, where this process shows
+/// the notifications itself: the browser's Notification API, and Windows
+/// toasts, macOS Notification Center or the freedesktop service through
+/// `notify-rust`. A click comes back as the same `tap` event. There is no
+/// system alarm to hand a schedule to, so a scheduled notification fires only
+/// while the app runs. A browser page cannot show buttons or replies (they
+/// need a service worker), and Android Chrome refuses page notifications
+/// altogether, so there `show` answers `Err`. Desktop shows buttons, and
+/// reports which one was pressed, but no reply field. Channels and the
+/// foreground service are Android's own and do nothing elsewhere.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Notifications;
 
@@ -423,9 +429,6 @@ fn plugin() -> Result<&'static NotificationsHandle, String> {
         }
     })
 }
-
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
-const UNAVAILABLE: &str = "Notifications are not available here";
 
 /// The native side answers a command with nothing, or with a JSON object
 /// carrying `error`.
@@ -517,10 +520,11 @@ impl Notifications {
         Self
     }
 
-    /// Whether notifications can be shown: Android and iOS. Elsewhere the calls
-    /// do nothing, lists are empty, and the waits answer `Err`.
+    /// Whether notifications can be shown: everywhere but a hosted page,
+    /// whose WebView has no Notification API and whose host does not show
+    /// them for it yet.
     pub const fn is_supported(&self) -> bool {
-        cfg!(any(target_os = "android", target_os = "ios"))
+        !cfg!(all(feature = "hosted-page", target_arch = "wasm32"))
     }
 
     /// Start listening for taps and deliveries. Call it as early as the app
@@ -542,7 +546,7 @@ impl Notifications {
     /// only through a completion handler.
     pub async fn check_permissions(&self) -> Result<PermissionState, String> {
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        return Ok(PermissionState::Prompt);
+        return Ok(platform::permission());
 
         #[cfg(target_os = "android")]
         return permission(plugin()?.call_string("checkPermissionsFromRust")?);
@@ -559,8 +563,11 @@ impl Notifications {
     /// or Android before 13, which grants at install) this answers at once
     /// with the state as it is.
     pub async fn request_permissions(&self) -> Result<PermissionState, String> {
-        #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        return Err(UNAVAILABLE.to_string());
+        #[cfg(target_arch = "wasm32")]
+        return platform::request().await;
+
+        #[cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))]
+        return Ok(platform::permission());
 
         #[cfg(any(target_os = "android", target_os = "ios"))]
         {
@@ -605,7 +612,7 @@ impl Notifications {
         }
 
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        return Ok(());
+        return local::show(notification);
 
         #[cfg(target_os = "android")]
         {
@@ -629,7 +636,7 @@ impl Notifications {
     /// Scheduled notifications that have not fired yet.
     pub async fn pending(&self) -> Result<Vec<PendingNotification>, String> {
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        return Ok(Vec::new());
+        return Ok(local::pending());
 
         #[cfg(target_os = "android")]
         return parse(
@@ -648,7 +655,7 @@ impl Notifications {
     pub fn cancel(&self, ids: &[i32]) -> Result<(), String> {
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         {
-            let _ = ids;
+            local::cancel(Some(ids));
             Ok(())
         }
 
@@ -667,7 +674,10 @@ impl Notifications {
     /// Cancel every scheduled notification.
     pub fn cancel_all(&self) -> Result<(), String> {
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        return Ok(());
+        {
+            local::cancel(None);
+            Ok(())
+        }
 
         #[cfg(any(target_os = "android", target_os = "ios"))]
         {
@@ -683,7 +693,7 @@ impl Notifications {
     /// Notifications from this app on screen now.
     pub async fn active(&self) -> Result<Vec<DeliveredNotification>, String> {
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        return Ok(Vec::new());
+        return Ok(local::active());
 
         #[cfg(target_os = "android")]
         return parse(
@@ -702,7 +712,7 @@ impl Notifications {
     pub fn remove_active(&self, ids: &[i32]) -> Result<(), String> {
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         {
-            let _ = ids;
+            local::remove_active(Some(ids));
             Ok(())
         }
 
@@ -721,7 +731,10 @@ impl Notifications {
     /// Take every notification from this app off the screen.
     pub fn remove_all_active(&self) -> Result<(), String> {
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        return Ok(());
+        {
+            local::remove_active(None);
+            Ok(())
+        }
 
         #[cfg(any(target_os = "android", target_os = "ios"))]
         {
@@ -795,7 +808,7 @@ impl Notifications {
     pub fn register_action_types(&self, types: &[ActionType]) -> Result<(), String> {
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         {
-            let _ = types;
+            local::register(types);
             Ok(())
         }
 
@@ -867,16 +880,413 @@ impl Notifications {
     /// events are queued, oldest first, otherwise when the next one arrives.
     /// Call it in a loop to handle them all.
     pub async fn next_event(&self) -> Result<NotificationEvent, String> {
-        // Nothing ever arrives here: a stream with nothing in it, which a
-        // loop around it waits on rather than spins.
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        return std::future::pending().await;
+        return crate::notify::next("notifications", "event", local::take).await;
 
         #[cfg(any(target_os = "android", target_os = "ios"))]
         {
             let plugin = plugin()?;
             crate::notify::next("notifications", "event", || take_event(plugin)).await
         }
+    }
+}
+
+/// Web and desktop: notifications this process shows and schedules itself.
+///
+/// There is no system alarm to hand a schedule to, so a scheduled
+/// notification fires only while the app runs. Events are queued here and
+/// [`next_event`](Notifications::next_event) is woken through the same
+/// `("notifications", "event")` key the native plugins use.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod local {
+    use super::{
+        ActionType, DeliveredNotification, Notification, NotificationEvent, PendingNotification,
+        Schedule, ScheduleInterval,
+    };
+    use std::collections::{BTreeMap, VecDeque};
+    use std::sync::{Mutex, MutexGuard, PoisonError};
+
+    struct Store {
+        events: VecDeque<NotificationEvent>,
+        /// Scheduled and not yet fired, with the generation its timer carries:
+        /// a timer from before a cancel or a replacement finds a newer one.
+        pending: BTreeMap<i32, (Notification, u64)>,
+        active: BTreeMap<i32, DeliveredNotification>,
+        types: Vec<ActionType>,
+        generation: u64,
+    }
+
+    static STORE: Mutex<Store> = Mutex::new(Store {
+        events: VecDeque::new(),
+        pending: BTreeMap::new(),
+        active: BTreeMap::new(),
+        types: Vec::new(),
+        generation: 0,
+    });
+
+    fn store() -> MutexGuard<'static, Store> {
+        STORE.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn delivered(notification: &Notification) -> DeliveredNotification {
+        DeliveredNotification {
+            id: notification.id,
+            title: notification.title.clone(),
+            body: notification.body.clone(),
+            group: notification.group.clone(),
+            action_type_id: notification.action_type_id.clone(),
+            extra: notification.extra.clone(),
+        }
+    }
+
+    pub(super) fn now_ms() -> i64 {
+        #[cfg(target_arch = "wasm32")]
+        return js_sys::Date::now() as i64;
+
+        #[cfg(not(target_arch = "wasm32"))]
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_millis() as i64)
+            .unwrap_or_default()
+    }
+
+    /// When a schedule next fires, from `now`.
+    fn due(schedule: &Schedule, now: i64) -> i64 {
+        match schedule {
+            Schedule::At { at_ms, .. } => *at_ms,
+            Schedule::Every { interval, count } => {
+                let unit: i64 = match interval {
+                    ScheduleInterval::Minute => 60_000,
+                    ScheduleInterval::Hour => 3_600_000,
+                    ScheduleInterval::Day => 86_400_000,
+                    ScheduleInterval::Week => 604_800_000,
+                };
+                now + unit * i64::from(*count)
+            }
+        }
+    }
+
+    /// Show now, or arm a timer for the schedule.
+    pub(super) fn show(notification: &Notification) -> Result<(), String> {
+        let Some(schedule) = &notification.schedule else {
+            return deliver(notification);
+        };
+        let at = due(schedule, now_ms());
+        let generation = {
+            let mut store = store();
+            store.generation += 1;
+            let generation = store.generation;
+            store
+                .pending
+                .insert(notification.id, (notification.clone(), generation));
+            generation
+        };
+        super::platform::arm(notification.id, generation, at);
+        Ok(())
+    }
+
+    /// A timer went off. It shows the notification if it is still the one
+    /// armed, and re-arms a repeating one.
+    pub(super) fn fire(id: i32, generation: u64) {
+        let notification = {
+            let store = store();
+            match store.pending.get(&id) {
+                Some((notification, armed)) if *armed == generation => notification.clone(),
+                _ => return,
+            }
+        };
+        // A timer can wake early (a browser clamps long delays): wait again.
+        if let Some(Schedule::At { at_ms, .. }) = notification.schedule
+            && at_ms > now_ms()
+        {
+            super::platform::arm(id, generation, at_ms);
+            return;
+        }
+        if let Some(schedule @ Schedule::Every { .. }) = &notification.schedule {
+            super::platform::arm(id, generation, due(schedule, now_ms()));
+        } else {
+            store().pending.remove(&id);
+        }
+        let _ = deliver(&notification);
+    }
+
+    fn deliver(notification: &Notification) -> Result<(), String> {
+        let buttons = notification
+            .action_type_id
+            .as_deref()
+            .and_then(|kind| store().types.iter().find(|known| known.id == kind).cloned())
+            .map(|kind| kind.actions)
+            .unwrap_or_default();
+        super::platform::show(notification, &buttons)?;
+        store()
+            .active
+            .insert(notification.id, delivered(notification));
+        if super::platform::in_front() {
+            push(NotificationEvent::Received {
+                notification: delivered(notification),
+            });
+        }
+        Ok(())
+    }
+
+    /// The user clicked the notification (`action_id` "tap") or a button.
+    pub(super) fn acted(id: i32, action_id: String, input: Option<String>) {
+        let notification = store().active.remove(&id);
+        if let Some(notification) = notification {
+            push(NotificationEvent::Action {
+                action_id,
+                input,
+                notification,
+            });
+        }
+    }
+
+    /// The notification left the screen without an action.
+    pub(super) fn closed(id: i32) {
+        store().active.remove(&id);
+    }
+
+    fn push(event: NotificationEvent) {
+        store().events.push_back(event);
+        crate::notify::wake("notifications", "event");
+    }
+
+    pub(super) fn take() -> Result<Option<NotificationEvent>, String> {
+        Ok(store().events.pop_front())
+    }
+
+    pub(super) fn pending() -> Vec<PendingNotification> {
+        store()
+            .pending
+            .values()
+            .map(|(notification, _)| PendingNotification {
+                id: notification.id,
+                title: notification.title.clone(),
+                body: notification.body.clone(),
+                schedule: notification.schedule,
+            })
+            .collect()
+    }
+
+    pub(super) fn cancel(ids: Option<&[i32]>) {
+        let mut store = store();
+        match ids {
+            Some(ids) => ids.iter().for_each(|id| {
+                store.pending.remove(id);
+            }),
+            None => store.pending.clear(),
+        }
+    }
+
+    pub(super) fn active() -> Vec<DeliveredNotification> {
+        store().active.values().cloned().collect()
+    }
+
+    pub(super) fn remove_active(ids: Option<&[i32]>) {
+        let removed: Vec<i32> = {
+            let mut store = store();
+            let ids: Vec<i32> = match ids {
+                Some(ids) => ids.to_vec(),
+                None => store.active.keys().copied().collect(),
+            };
+            ids.into_iter()
+                .filter(|id| store.active.remove(id).is_some())
+                .collect()
+        };
+        for id in removed {
+            super::platform::close(id);
+        }
+    }
+
+    pub(super) fn register(types: &[ActionType]) {
+        store().types = types.to_vec();
+    }
+}
+
+/// The browser's Notification API.
+///
+/// A page shows notifications with `new Notification`, which desktop browsers
+/// allow and Android Chrome refuses (it wants a service worker); there `show`
+/// answers that refusal. Buttons and replies need a service worker too, so a
+/// page's notification shows its text only, and a click is its one action.
+#[cfg(target_arch = "wasm32")]
+mod platform {
+    use crate::permissions::PermissionState;
+    use wasm_bindgen::{JsValue, closure::Closure};
+
+    pub(super) fn permission() -> PermissionState {
+        let state = crate::web::run(
+            "",
+            "return typeof Notification === 'undefined' ? 'unsupported' : Notification.permission;",
+            &[],
+        )
+        .ok()
+        .and_then(|state| state.as_string());
+        match state.as_deref() {
+            Some("granted") => PermissionState::Granted,
+            Some("denied") | Some("unsupported") => PermissionState::Denied,
+            _ => PermissionState::Prompt,
+        }
+    }
+
+    pub(super) async fn request() -> Result<PermissionState, String> {
+        crate::web::settle(
+            "",
+            "if (typeof Notification === 'undefined') {
+               return Promise.reject(new Error('this browser has no Notification API'));
+             }
+             return Notification.requestPermission();",
+            &[],
+        )
+        .await
+        .map_err(|error| crate::web::describe("Notification permission failed", &error))?;
+        Ok(permission())
+    }
+
+    pub(super) fn show(
+        notification: &super::Notification,
+        _buttons: &[super::Action],
+    ) -> Result<(), String> {
+        let id = notification.id;
+        let clicked =
+            Closure::once_into_js(move || super::local::acted(id, super::TAP_ACTION.into(), None));
+        let closed = Closure::once_into_js(move || super::local::closed(id));
+        let options = serde_json::json!({
+            "body": notification.body.clone().unwrap_or_default(),
+            "tag": id.to_string(),
+            "icon": notification.icon,
+            "silent": notification.silent,
+        });
+        crate::web::run(
+            "title, options, clicked, closed",
+            "const shown = new Notification(title, JSON.parse(options));
+             shown.onclick = () => { window.focus(); clicked(); shown.close(); };
+             shown.onclose = () => closed();
+             (window.__g3notifications ||= new Map()).set(shown.tag, shown);",
+            &[
+                JsValue::from_str(&notification.title),
+                JsValue::from_str(&options.to_string()),
+                clicked,
+                closed,
+            ],
+        )
+        .map(|_| ())
+    }
+
+    pub(super) fn close(id: i32) {
+        let _ = crate::web::run(
+            "tag",
+            "const shown = window.__g3notifications?.get(tag);
+             if (shown) { window.__g3notifications.delete(tag); shown.close(); }",
+            &[JsValue::from_str(&id.to_string())],
+        );
+    }
+
+    /// `setTimeout` takes at most 2^31 - 1 ms (24.8 days); a later timer
+    /// wakes then and is armed again by `fire`.
+    pub(super) fn arm(id: i32, generation: u64, at_ms: i64) {
+        let delay = (at_ms - super::local::now_ms()).clamp(0, i64::from(i32::MAX));
+        let fire = Closure::once_into_js(move || super::local::fire(id, generation));
+        let _ = crate::web::run(
+            "fire, delay",
+            "setTimeout(fire, delay);",
+            &[fire, JsValue::from_f64(delay as f64)],
+        );
+    }
+
+    pub(super) fn in_front() -> bool {
+        crate::web::run("", "return document.visibilityState === 'visible';", &[])
+            .ok()
+            .and_then(|visible| visible.as_bool())
+            .unwrap_or(false)
+    }
+}
+
+/// The desktop's own notifications: Windows toasts, macOS Notification
+/// Center, and the freedesktop notification service on Linux, through
+/// `notify-rust`.
+#[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
+mod platform {
+    use crate::permissions::PermissionState;
+
+    /// Desktop apps may notify without asking; macOS asks the user itself
+    /// the first time.
+    pub(super) fn permission() -> PermissionState {
+        PermissionState::Granted
+    }
+
+    pub(super) fn show(
+        notification: &super::Notification,
+        buttons: &[super::Action],
+    ) -> Result<(), String> {
+        let mut shown = notify_rust::Notification::new();
+        shown.summary(&notification.title);
+        if let Some(body) = &notification.body {
+            shown.body(body);
+        }
+        for button in buttons {
+            shown.action(&button.id, &button.title);
+        }
+        // Linux reports a click on the body only as this action.
+        #[cfg(not(any(windows, target_os = "macos")))]
+        shown.action("default", "Open");
+        let handle = shown
+            .show()
+            .map_err(|error| format!("Failed to show the notification: {error}"))?;
+        let id = notification.id;
+        // Each notification's answer arrives on its own wait, so it gets a
+        // thread until the user acts on it or it leaves the screen.
+        let _ = std::thread::Builder::new()
+            .name("g3-notification".into())
+            .spawn(move || wait(id, handle));
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    fn wait(id: i32, handle: notify_rust::NotificationHandle) {
+        use notify_rust::NotificationResponse;
+
+        let _ = handle.wait_for_response(|response: &NotificationResponse| match response {
+            NotificationResponse::Default => {
+                super::local::acted(id, super::TAP_ACTION.into(), None)
+            }
+            NotificationResponse::Action(action) => super::local::acted(id, action.clone(), None),
+            NotificationResponse::Reply(text) => {
+                super::local::acted(id, super::TAP_ACTION.into(), Some(text.clone()))
+            }
+            NotificationResponse::Closed(_) => super::local::closed(id),
+        });
+    }
+
+    #[cfg(not(windows))]
+    fn wait(id: i32, handle: notify_rust::NotificationHandle) {
+        handle.wait_for_action(|action: &str| match action {
+            "__closed" => super::local::closed(id),
+            "default" | "" => super::local::acted(id, super::TAP_ACTION.into(), None),
+            action => super::local::acted(id, action.to_string(), None),
+        });
+    }
+
+    /// The desktop keeps its notifications in its own history; the plugin
+    /// forgets one, and the service closes it where it can.
+    pub(super) fn close(_id: i32) {}
+
+    /// One sleeping thread per armed schedule. A cancelled or replaced one
+    /// finds a newer generation when it wakes, and does nothing.
+    pub(super) fn arm(id: i32, generation: u64, at_ms: i64) {
+        let delay = (at_ms - super::local::now_ms()).max(0) as u64;
+        let _ = std::thread::Builder::new()
+            .name("g3-notification-timer".into())
+            .spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(delay));
+                super::local::fire(id, generation);
+            });
+    }
+
+    /// Whether the app is in front is not something the plugin can see on
+    /// desktop; it reports each delivery as received.
+    pub(super) fn in_front() -> bool {
+        true
     }
 }
 

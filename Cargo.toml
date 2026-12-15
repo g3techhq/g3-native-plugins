@@ -74,23 +74,32 @@ ureq = { version = "3.1", optional = true, default-features = false, features = 
 # "deflate" rather than "deflate-flate2", which in 2.x forgets to turn on flate2.
 zip = { version = "2.4", optional = true, default-features = false, features = ["deflate"] }
 
-# The key-value store on Windows and macOS: values in a file, AES-256-GCM under
-# a key the system keeps (Credential Manager, Keychain). Linux has no store yet:
-# keyring's Linux backends either forget the key on reboot or need D-Bus.
+# The key-value store on Windows, macOS and Linux: values in a file, AES-256-GCM
+# under a key the system keeps (Credential Manager, Keychain, Secret Service).
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 aes-gcm = { version = "0.10", optional = true }
 dirs = { version = "6", optional = true }
 keyring = { version = "3", optional = true, features = ["apple-native", "windows-native"] }
 
+# Linux keeps the key in the Secret Service (GNOME Keyring, KWallet), reached
+# over D-Bus with zbus and pure-Rust crypto, so no system library is needed to
+# build. keyutils alone would forget the key on reboot.
+[target.'cfg(target_os = "linux")'.dependencies]
+aes-gcm = { version = "0.10", optional = true }
+dirs = { version = "6", optional = true }
+keyring = { version = "3", optional = true, features = ["async-secret-service", "async-io", "crypto-rust"] }
+
 # The desktop clipboard: every target build.rs calls `desktop`. Text only, so
 # none of its image support and the image crates that come with it.
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))'.dependencies]
 arboard = { version = "3.6", optional = true, default-features = false }
+notify-rust = { version = "4.19", optional = true }
 
 # Windows' share sheet, through WinRT. 0.62 is the version wry and tao bring.
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", optional = true, features = [
     "ApplicationModel_DataTransfer",
+    "Devices_Geolocation",
     "Foundation",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_System_Registry",
@@ -112,10 +121,10 @@ clipboard = ["dep:arboard", "dep:windows", "dep:wasm-bindgen-futures"]
 auth = []
 camera-microphone = ["dep:wasm-bindgen-futures"]
 external-url = []
-geolocation = ["dep:wasm-bindgen-futures"]
+geolocation = ["dep:wasm-bindgen-futures", "dep:windows"]
 in-app-purchases = []
 media = ["dep:wasm-bindgen-futures"]
-notifications = []
+notifications = ["dep:notify-rust", "dep:wasm-bindgen-futures"]
 # Android: a foreground service behind an ongoing notification, so its
 # buttons are acted on while the app is in the background. Its own feature
 # because it adds a service and permissions to the app's manifest.

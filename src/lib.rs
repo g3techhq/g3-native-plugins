@@ -62,7 +62,8 @@ mod notify;
         feature = "appearance",
         feature = "camera-microphone",
         feature = "geolocation",
-        feature = "media"
+        feature = "media",
+        feature = "notifications"
     )
 ))]
 mod web;
@@ -218,7 +219,7 @@ cfg_if::cfg_if! {
 cfg_if::cfg_if! {
     if #[cfg(feature = "storage")] { mod storage;
 
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     mod storage_desktop;
 
     #[cfg(any(target_arch = "wasm32", target_os = "android", target_os = "ios", desktop))]
@@ -680,8 +681,8 @@ mod tests {
         assert!(source.contains("pub const fn new() -> Self"));
         // A store that silently discards is worse than one that says it cannot
         // help, so this plugin alone does not compile to an inert no-op.
-        assert!(source.contains("Secure storage is not implemented on Linux"));
-        // Windows and macOS: AES-GCM under a key the system keeps.
+        assert!(source.contains("Secure storage is not implemented on this system"));
+        // Windows, macOS and Linux: AES-GCM under a key the system keeps.
         let desktop = include_str!("storage_desktop.rs");
         assert!(desktop.contains("Aes256Gcm"));
         assert!(desktop.contains("keyring::Entry"));
