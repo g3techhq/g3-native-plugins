@@ -11,10 +11,14 @@ The Cargo package is `g3-native-plugins`; the Rust crate name is `g3_native_plug
 
 ## Demos
 
-Recorded on Android (a OnePlus phone on Android 16) from the test bed's demo
-screens (`dx serve --android --features demo` in `testbed/`). Each screen shows
-the Rust a caller writes, runs it, and prints what came back. Select a clip for
-the full-size video. iOS recordings are to follow.
+Recorded from the test bed's demo screens. Each screen shows the Rust a caller
+writes, runs it, and prints what came back. Select a clip for the full-size
+video.
+
+### Android
+
+On a OnePlus phone with Android 16 (`dx serve --android --features demo` in
+`testbed/`).
 
 <table>
 <tr>
@@ -31,6 +35,33 @@ the full-size video. iOS recordings are to follow.
 <td align="center" valign="top"><a href="https://github.com/g3techhq/g3-native-plugins/blob/main/docs/demos/android/geolocation.mp4"><img src="https://raw.githubusercontent.com/g3techhq/g3-native-plugins/main/docs/demos/android/geolocation.webp" width="200" alt="Geolocation demo"></a><br><b>Geolocation</b></td>
 <td align="center" valign="top"><a href="https://github.com/g3techhq/g3-native-plugins/blob/main/docs/demos/android/camera.mp4"><img src="https://raw.githubusercontent.com/g3techhq/g3-native-plugins/main/docs/demos/android/camera.webp" width="200" alt="Camera permission demo"></a><br><b>Camera permission</b></td>
 <td align="center" valign="top"><a href="https://github.com/g3techhq/g3-native-plugins/blob/main/docs/demos/android/appearance.mp4"><img src="https://raw.githubusercontent.com/g3techhq/g3-native-plugins/main/docs/demos/android/appearance.webp" width="200" alt="Appearance demo"></a><br><b>Appearance</b></td>
+</tr>
+</table>
+
+### iOS
+
+In the iOS Simulator on an iPhone 18 Pro with iOS 27.2, from a
+`dx build --ios --features demo` build of `testbed/`. Notifications are from an
+iPhone 16 Pro with iOS 18.6, because the iOS 27.2 Simulator rejects scheduled
+notifications. The Simulator has no camera, so the camera clip shows its test
+pattern. There is no background media clip: the Simulator has no
+picture-in-picture, and WebKit pauses an inline video as the app leaves the
+foreground (see [Media](#media)).
+
+<table>
+<tr>
+<td align="center" valign="top"><a href="https://github.com/g3techhq/g3-native-plugins/blob/main/docs/demos/ios/share.mp4"><img src="https://raw.githubusercontent.com/g3techhq/g3-native-plugins/main/docs/demos/ios/share.webp" width="200" alt="Clipboard and share demo"></a><br><b>Clipboard and share</b></td>
+<td align="center" valign="top"><a href="https://github.com/g3techhq/g3-native-plugins/blob/main/docs/demos/ios/external-url.mp4"><img src="https://raw.githubusercontent.com/g3techhq/g3-native-plugins/main/docs/demos/ios/external-url.webp" width="200" alt="External URLs demo"></a><br><b>External URLs</b></td>
+<td align="center" valign="top"><a href="https://github.com/g3techhq/g3-native-plugins/blob/main/docs/demos/ios/notifications.mp4"><img src="https://raw.githubusercontent.com/g3techhq/g3-native-plugins/main/docs/demos/ios/notifications.webp" width="200" alt="Notifications demo"></a><br><b>Notifications</b></td>
+</tr>
+<tr>
+<td align="center" valign="top"><a href="https://github.com/g3techhq/g3-native-plugins/blob/main/docs/demos/ios/deep-links.mp4"><img src="https://raw.githubusercontent.com/g3techhq/g3-native-plugins/main/docs/demos/ios/deep-links.webp" width="200" alt="Deep links demo"></a><br><b>Deep links</b></td>
+<td align="center" valign="top"><a href="https://github.com/g3techhq/g3-native-plugins/blob/main/docs/demos/ios/back.mp4"><img src="https://raw.githubusercontent.com/g3techhq/g3-native-plugins/main/docs/demos/ios/back.webp" width="200" alt="System Back demo"></a><br><b>System Back</b></td>
+<td align="center" valign="top"><a href="https://github.com/g3techhq/g3-native-plugins/blob/main/docs/demos/ios/geolocation.mp4"><img src="https://raw.githubusercontent.com/g3techhq/g3-native-plugins/main/docs/demos/ios/geolocation.webp" width="200" alt="Geolocation demo"></a><br><b>Geolocation</b></td>
+</tr>
+<tr>
+<td align="center" valign="top"><a href="https://github.com/g3techhq/g3-native-plugins/blob/main/docs/demos/ios/camera.mp4"><img src="https://raw.githubusercontent.com/g3techhq/g3-native-plugins/main/docs/demos/ios/camera.webp" width="200" alt="Camera permission demo"></a><br><b>Camera permission</b></td>
+<td align="center" valign="top"><a href="https://github.com/g3techhq/g3-native-plugins/blob/main/docs/demos/ios/appearance.mp4"><img src="https://raw.githubusercontent.com/g3techhq/g3-native-plugins/main/docs/demos/ios/appearance.webp" width="200" alt="Appearance demo"></a><br><b>Appearance</b></td>
 </tr>
 </table>
 
