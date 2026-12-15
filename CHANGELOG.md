@@ -6,6 +6,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `appearance`: `SystemAppearance::dark_changed()`, an `async fn` that
+  answers when Android switches between light and dark. The manifest `dx`
+  generates handles `uiMode` itself, so a theme change no longer restarts the
+  app, and a value read at startup went stale with no way to follow it. The
+  module docs said the opposite; they are corrected. Never resolves off
+  Android, where the page's own media query already follows the system.
+
 ### Fixed
 
 - `media`: Android picture-in-picture showed the whole page scaled down

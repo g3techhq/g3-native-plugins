@@ -9,9 +9,10 @@
 //! WKWebView already report the real setting, so there this answers `None`
 //! and leaves the page to its own media query.
 //!
-//! Changing the system theme recreates the Android Activity (the generated
-//! manifest does not handle `uiMode` itself), which restarts the app, so one
-//! read at startup stays true for the life of the page.
+//! The manifest `dx` generates lists `uiMode` among the Activity's
+//! `configChanges`, so switching the system theme does not restart the app:
+//! a value read at startup goes stale. Await
+//! [`dark_changed`](SystemAppearance::dark_changed) to follow it.
 
 /// Declared for its side effect: this is what tells `dx` to build and bundle
 /// the Kotlin module. Android calls go through [`crate::android_bridge`] so
@@ -73,6 +74,33 @@ impl SystemAppearance {
         #[cfg(not(target_os = "android"))]
         #[allow(unreachable_code, reason = "A hosted page has already returned.")]
         None
+    }
+
+    /// Waits until the system switches between light and dark, then answers
+    /// the new setting as [`dark`](Self::dark) would. Await it in a loop to
+    /// follow the theme:
+    ///
+    /// ```rust,ignore
+    /// while let Some(dark) = appearance.dark_changed().await {
+    ///     // set `color-scheme`, then `set_dark_bar_icons(!dark)`
+    /// }
+    /// ```
+    ///
+    /// Android only. Elsewhere it never resolves: where [`dark`](Self::dark)
+    /// answers `None`, the page's own `prefers-color-scheme` already changes
+    /// with the system.
+    pub async fn dark_changed(&self) -> Option<bool> {
+        #[cfg(target_os = "android")]
+        {
+            // Taken before the plugin exists, whose Kotlin starts watching
+            // the system configuration as it is made.
+            let mut changed = crate::notify::listen("appearance", "dark");
+            if plugin().is_ok() {
+                changed.changed().await;
+                return self.dark();
+            }
+        }
+        std::future::pending().await
     }
 
     /// Makes the status- and navigation-bar icons dark (`true`, for a light

@@ -324,6 +324,20 @@ if let Some(dark) = appearance.dark() {
 }
 ```
 
+The Activity `dx` generates handles a theme change itself rather than
+restarting, so follow the setting as it changes:
+
+```rust,ignore
+use_future(move || async move {
+    while let Some(dark) = appearance.dark_changed().await {
+        // set `color-scheme` again, then `set_dark_bar_icons(!dark)`
+    }
+});
+```
+
+`dark_changed()` answers only on Android; elsewhere it never resolves, since
+the page's own media query already follows the system.
+
 On Android 15 the app is drawn edge to edge, so the page sits under the
 status and navigation bars while their icons still follow the Activity's
 theme. Tell the system which icons the page needs, now and whenever the
