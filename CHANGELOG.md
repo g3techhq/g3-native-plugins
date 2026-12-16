@@ -4,27 +4,6 @@ All notable changes to `g3-native-plugins` are documented here. The format follo
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
-
-### Fixed
-
-- `media` on iOS: the page now gets `g3mediapictureinpicturechange` as
-  picture-in-picture starts and ends, as on Android and in a browser, and
-  `enter_picture_in_picture` answers `Err` on a device without
-  picture-in-picture instead of `Ok`. Its docs say what `Ok` means
-  everywhere: the request was made, and the event tells the outcome.
-- `geolocation` on iOS and macOS: `current_position` keeps looking until its
-  timeout when CoreLocation has no fix yet (`kCLErrorLocationUnknown`), as
-  just after location is switched on, instead of failing at once.
-- `geolocation` in a browser: `request_permissions` answers as soon as the
-  user picks on the prompt, and at once when the browser already has an
-  answer. It used to wait for the position it asked for, up to a minute when
-  no fix came.
-
-### Changed
-
-- The README has Windows and web demo videos beside the Android and iOS ones.
-
 ## [0.6.0] - 2026-12-15
 
 Plugins aim to run everywhere from one call site, with no `cfg` in the app.
@@ -33,7 +12,8 @@ Plugins aim to run everywhere from one call site, with no `cfg` in the app.
 
 - `geolocation` in a browser: the Geolocation API and the Permissions API
   behind the same calls. `request_permissions` asks for a position, which is
-  the only prompt a browser has, and reports the answer.
+  the only prompt a browser has, and answers as soon as the user picks,
+  without waiting for the fix.
 - `camera-microphone` in a browser: the Permissions API for the state, and
   `getUserMedia` (stopped at once) to prompt. `open_settings` answers `Err`
   there, since a site has no settings page to open. On desktop every state
@@ -115,6 +95,7 @@ Plugins aim to run everywhere from one call site, with no `cfg` in the app.
 - The README's examples and the support matrix no longer use `cfg`: every
   handle and call already existed on every target, the server included. The
   matrix gains a desktop column.
+- The README has Windows and web demo videos beside the Android and iOS ones.
 
 ### Fixed
 
@@ -150,6 +131,14 @@ Plugins aim to run everywhere from one call site, with no `cfg` in the app.
 - `media`: `g3mediapictureinpicturechange` fires once per change. `prepare`
   sent it again on every call, and a hosted app's host calls `prepare` before
   each media call, so a page's handler ran again on every play or pause.
+- `media` on iOS: the page now gets `g3mediapictureinpicturechange` as
+  picture-in-picture starts and ends, as on Android and in a browser, and
+  `enter_picture_in_picture` answers `Err` on a device without
+  picture-in-picture instead of `Ok`. Its docs say what `Ok` means
+  everywhere: the request was made, and the event tells the outcome.
+- `geolocation` on iOS and macOS: `current_position` keeps looking until its
+  timeout when CoreLocation has no fix yet (`kCLErrorLocationUnknown`), as
+  just after location is switched on, instead of failing at once.
 
 ## [0.5.1] - 2026-12-15
 
