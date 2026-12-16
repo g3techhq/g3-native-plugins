@@ -1,4 +1,4 @@
-use super::production_source;
+use super::{GEOLOCATION, production_source};
 
 #[test]
 fn camera_microphone_leaves_the_webview_permission_bridge_to_wry() {
@@ -54,7 +54,7 @@ fn permission_state_is_shared_rather_than_duplicated_per_plugin() {
     // Both plugins glob-export at the crate root, so a second definition
     // would collide there rather than merely repeating itself.
     let permissions = include_str!("../permissions.rs");
-    let geolocation = production_source(include_str!("../geolocation.rs"));
+    let geolocation = production_source(GEOLOCATION);
     let capture = production_source(include_str!("../camera_microphone.rs"));
     assert!(permissions.contains("pub enum PermissionState"));
     assert!(!geolocation.contains("pub enum PermissionState"));

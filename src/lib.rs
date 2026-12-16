@@ -223,9 +223,6 @@ cfg_if::cfg_if! {
 cfg_if::cfg_if! {
     if #[cfg(feature = "storage")] { mod storage;
 
-    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
-    mod storage_desktop;
-
     #[cfg(any(target_arch = "wasm32", target_os = "android", target_os = "ios", desktop))]
     #[allow(unused_imports, reason = "The shared facade exposes imports used only by selected platform features.")] pub use storage::KeyValueStore;
 

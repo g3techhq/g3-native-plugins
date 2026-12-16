@@ -1,8 +1,8 @@
-use super::production_source;
+use super::{STORAGE, production_source};
 
 #[test]
 fn storage_encrypts_values_and_refuses_to_pretend_on_desktop() {
-    let source = production_source(include_str!("../storage.rs"));
+    let source = production_source(STORAGE);
     let kotlin = include_str!(
         "../android/storage/src/main/kotlin/dev/dioxus/g3_native_plugins/storage/StoragePlugin.kt",
     );
@@ -44,7 +44,7 @@ fn storage_encrypts_values_and_refuses_to_pretend_on_desktop() {
     // help, so this plugin alone does not compile to an inert no-op.
     assert!(source.contains("Secure storage is not implemented on this system"));
     // Windows, macOS and Linux: AES-GCM under a key the system keeps.
-    let desktop = include_str!("../storage_desktop.rs");
+    let desktop = include_str!("../storage/desktop.rs");
     assert!(desktop.contains("Aes256Gcm"));
     assert!(desktop.contains("keyring::Entry"));
     // Android: Keystore-held AES-GCM, and no Tink dependency behind an

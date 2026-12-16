@@ -1,8 +1,8 @@
-use super::production_source;
+use super::{DEEP_LINKS, production_source};
 
 #[test]
 fn deep_links_are_collected_from_both_launch_paths() {
-    let source = production_source(include_str!("../deep_links.rs"));
+    let source = production_source(DEEP_LINKS);
     let kotlin = include_str!(
         "../android/deep_links/src/main/kotlin/dev/dioxus/g3_native_plugins/deep_links/DeepLinksPlugin.kt",
     );
@@ -44,7 +44,7 @@ fn deep_links_are_collected_from_both_launch_paths() {
 
 #[test]
 fn deep_links_await_the_next_link_rather_than_polling() {
-    let source = production_source(include_str!("../deep_links.rs"));
+    let source = production_source(DEEP_LINKS);
     let kotlin = include_str!(
         "../android/deep_links/src/main/kotlin/dev/dioxus/g3_native_plugins/deep_links/DeepLinksPlugin.kt",
     );

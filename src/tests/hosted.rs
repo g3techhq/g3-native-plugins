@@ -1,4 +1,4 @@
-use super::production_source;
+use super::{CLIPBOARD, production_source};
 
 /// Every call a hosted page forwards has a handler on the host, under the
 /// same plugin and method names, with the same argument names; and the
@@ -10,7 +10,7 @@ fn hosted_page_calls_match_the_host_routes() {
     let plugins = [
         include_str!("../appearance.rs"),
         include_str!("../back_button.rs"),
-        include_str!("../clipboard.rs"),
+        CLIPBOARD,
         include_str!("../external_url.rs"),
         include_str!("../media.rs"),
         include_str!("../safe_area.rs"),

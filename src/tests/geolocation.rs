@@ -1,8 +1,8 @@
-use super::production_source;
+use super::{GEOLOCATION, production_source};
 
 #[test]
 fn geolocation_awaits_its_fix_rather_than_blocking_or_polling() {
-    let source = production_source(include_str!("../geolocation.rs"));
+    let source = production_source(GEOLOCATION);
     let kotlin = include_str!(
         "../android/geolocation/src/main/kotlin/dev/dioxus/g3_native_plugins/geolocation/GeolocationPlugin.kt",
     );

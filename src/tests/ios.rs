@@ -1,9 +1,11 @@
+use super::CLIPBOARD;
+
 #[test]
 fn ios_plugins_share_one_swift_package_for_current_dx() {
     let manifest = include_str!("../ios/Package.swift");
     let auth = include_str!("../auth.rs");
     let swift_auth = include_str!("../ios/Sources/AuthPlugin.swift");
-    let clipboard = include_str!("../clipboard.rs");
+    let clipboard = CLIPBOARD;
     let external_url = include_str!("../external_url.rs");
     assert!(manifest.contains("name: \"DioxusNativePlugins\""));
     // A product for each plugin's block, named after its Swift type.

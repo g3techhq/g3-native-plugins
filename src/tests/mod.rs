@@ -19,6 +19,37 @@ mod provider;
 mod storage;
 mod updater;
 
+// Plugins split into a folder, each as one source: its files joined, `mod.rs`
+// last so that `production_source` drops only the tests at its end.
+const GEOLOCATION: &str = concat!(
+    include_str!("../geolocation/web.rs"),
+    include_str!("../geolocation/windows.rs"),
+    include_str!("../geolocation/linux.rs"),
+    include_str!("../geolocation/macos.rs"),
+    include_str!("../geolocation/mod.rs"),
+);
+const NOTIFICATIONS: &str = concat!(
+    include_str!("../notifications/local.rs"),
+    include_str!("../notifications/web.rs"),
+    include_str!("../notifications/desktop.rs"),
+    include_str!("../notifications/mod.rs"),
+);
+const DEEP_LINKS: &str = concat!(
+    include_str!("../deep_links/macos.rs"),
+    include_str!("../deep_links/desktop.rs"),
+    include_str!("../deep_links/mod.rs"),
+);
+const STORAGE: &str = concat!(
+    include_str!("../storage/mobile.rs"),
+    include_str!("../storage/web.rs"),
+    include_str!("../storage/mod.rs"),
+);
+const CLIPBOARD: &str = concat!(
+    include_str!("../clipboard/web.rs"),
+    include_str!("../clipboard/windows_share.rs"),
+    include_str!("../clipboard/mod.rs"),
+);
+
 fn production_source(source: &str) -> &str {
     source
         .split("#[cfg(test)]")

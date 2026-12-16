@@ -45,7 +45,7 @@ unsafe extern "Swift" {
 /// out. On Windows, macOS and Linux, values in a file of the app's, encrypted
 /// with a key the system keeps (Credential Manager, the Keychain, the
 /// desktop's Secret Service such as GNOME Keyring or KWallet); see
-/// `storage_desktop`. `localStorage` on the web, which is **not** encrypted and
+/// `storage::desktop`. `localStorage` on the web, which is **not** encrypted and
 /// is readable by any script on the origin — see below.
 ///
 /// ```rust,ignore
@@ -218,221 +218,21 @@ pub fn clear_storage() -> Result<(), String> {
 
 /// The Keychain on iOS, Keystore-sealed preferences on Android.
 #[cfg(any(target_os = "android", target_os = "ios"))]
-mod backend {
-    use super::StorageHandle;
-    #[cfg(target_os = "ios")]
-    use super::{clearFromRust, getFromRust, keysFromRust, removeFromRust, setFromRust};
-
-    static PLUGIN: crate::native::Shared<StorageHandle> = crate::native::Shared::new();
-
-    fn plugin() -> Result<&'static StorageHandle, String> {
-        PLUGIN.get(|| {
-            #[cfg(target_os = "android")]
-            return StorageHandle::new(super::STORAGE_CLASS);
-
-            #[cfg(target_os = "ios")]
-            super::StoragePlugin::new()
-                .map_err(|error| format!("Failed to create StoragePlugin: {error:?}"))
-        })
-    }
-
-    pub(super) fn prepare() -> Result<(), String> {
-        plugin().map(|_| ())
-    }
-
-    pub(super) fn get(key: &str) -> Result<Option<String>, String> {
-        let plugin = plugin()?;
-
-        #[cfg(target_os = "android")]
-        let raw = plugin.call_string_str("getFromRust", key)?;
-
-        #[cfg(target_os = "ios")]
-        let raw = getFromRust(plugin, key.to_string())?;
-        let Some(raw) = raw else {
-            return Ok(None);
-        };
-        unwrap_result(&raw).map(Some)
-    }
-
-    pub(super) fn set(key: &str, value: &str) -> Result<(), String> {
-        let plugin = plugin()?;
-
-        #[cfg(target_os = "android")]
-        return check(plugin.call_string_str_str("setFromRust", key, value)?);
-
-        #[cfg(target_os = "ios")]
-        {
-            let entry = serde_json::to_string(&serde_json::json!({
-                "key": key,
-                "value": value,
-            }))
-            .map_err(|error| format!("Failed to encode storage entry: {error}"))?;
-            check(setFromRust(plugin, entry)?)
-        }
-    }
-
-    pub(super) fn set_durable(key: &str, value: &str) -> Result<(), String> {
-        #[cfg(target_os = "android")]
-        return check(plugin()?.call_string_str_str("setDurableFromRust", key, value)?);
-
-        // The Keychain write is synchronous already.
-        #[cfg(target_os = "ios")]
-        set(key, value)
-    }
-
-    pub(super) fn remove(key: &str) -> Result<(), String> {
-        let plugin = plugin()?;
-
-        #[cfg(target_os = "android")]
-        return check(plugin.call_string_str("removeFromRust", key)?);
-
-        #[cfg(target_os = "ios")]
-        return check(removeFromRust(plugin, key.to_string())?);
-    }
-
-    pub(super) fn remove_durable(key: &str) -> Result<(), String> {
-        #[cfg(target_os = "android")]
-        return check(plugin()?.call_string_str("removeDurableFromRust", key)?);
-
-        #[cfg(target_os = "ios")]
-        remove(key)
-    }
-
-    pub(super) fn clear() -> Result<(), String> {
-        let plugin = plugin()?;
-
-        #[cfg(target_os = "android")]
-        return check(plugin.call_string("clearFromRust")?);
-
-        #[cfg(target_os = "ios")]
-        return check(clearFromRust(plugin)?);
-    }
-
-    pub(super) fn keys() -> Result<Vec<String>, String> {
-        let plugin = plugin()?;
-
-        #[cfg(target_os = "android")]
-        let reported = plugin.call_string("keysFromRust")?;
-
-        #[cfg(target_os = "ios")]
-        let reported = keysFromRust(plugin)?;
-        let raw = reported.ok_or_else(|| "The store did not report its keys".to_string())?;
-        let value: serde_json::Value = serde_json::from_str(&raw)
-            .map_err(|error| format!("Failed to read stored keys: {error}"))?;
-        if let Some(error) = value.get("error").and_then(|error| error.as_str()) {
-            return Err(error.to_string());
-        }
-        serde_json::from_value(value)
-            .map_err(|error| format!("Failed to read stored keys: {error}"))
-    }
-
-    pub(super) fn contains(key: &str) -> Result<bool, String> {
-        Ok(get(key)?.is_some())
-    }
-
-    /// The native side answers with the value itself, or with a JSON object
-    /// carrying `error`. A stored value that happens to look like that object
-    /// is still returned as a value: only a failure produces one.
-    fn unwrap_result(raw: &str) -> Result<String, String> {
-        if let Some(error) = error_in(raw) {
-            return Err(error);
-        }
-        Ok(raw.to_string())
-    }
-
-    fn check(raw: Option<String>) -> Result<(), String> {
-        match raw.as_deref().and_then(error_in) {
-            Some(error) => Err(error),
-            None => Ok(()),
-        }
-    }
-
-    fn error_in(raw: &str) -> Option<String> {
-        if !raw.starts_with('{') {
-            return None;
-        }
-        serde_json::from_str::<serde_json::Value>(raw)
-            .ok()?
-            .get("error")?
-            .as_str()
-            .map(str::to_string)
-    }
-}
+#[path = "mobile.rs"]
+mod backend;
 
 /// `localStorage`, which encrypts nothing: see [`KeyValueStore`].
 #[cfg(target_arch = "wasm32")]
-mod backend {
-    fn store() -> Result<web_sys::Storage, String> {
-        web_sys::window()
-            .ok_or_else(|| "Window is not available".to_string())?
-            .local_storage()
-            .map_err(|_| "Local storage is not available".to_string())?
-            .ok_or_else(|| "Local storage is disabled".to_string())
-    }
+#[path = "web.rs"]
+mod backend;
 
-    /// `localStorage` needs no setting up.
-    pub(super) fn prepare() -> Result<(), String> {
-        Ok(())
-    }
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+mod desktop;
 
-    pub(super) fn get(key: &str) -> Result<Option<String>, String> {
-        store()?
-            .get_item(key)
-            .map_err(|_| "Unable to read from local storage".to_string())
-    }
-
-    pub(super) fn set(key: &str, value: &str) -> Result<(), String> {
-        store()?
-            .set_item(key, value)
-            // Browsers throw here when the origin's quota is full, and in
-            // private modes that refuse storage outright.
-            .map_err(|_| "Unable to write to local storage".to_string())
-    }
-
-    /// Committed encrypted checkpoints require a native store.
-    pub(super) fn set_durable(_key: &str, _value: &str) -> Result<(), String> {
-        Err("Committed encrypted storage requires iOS or Android".to_string())
-    }
-
-    pub(super) fn remove(key: &str) -> Result<(), String> {
-        store()?
-            .remove_item(key)
-            .map_err(|_| "Unable to remove from local storage".to_string())
-    }
-
-    pub(super) fn remove_durable(_key: &str) -> Result<(), String> {
-        Err("Committed encrypted storage requires iOS or Android".to_string())
-    }
-
-    pub(super) fn clear() -> Result<(), String> {
-        store()?
-            .clear()
-            .map_err(|_| "Unable to clear local storage".to_string())
-    }
-
-    pub(super) fn keys() -> Result<Vec<String>, String> {
-        let store = store()?;
-        let length = store
-            .length()
-            .map_err(|_| "Unable to read local storage".to_string())?;
-        let mut keys = Vec::new();
-        for index in 0..length {
-            if let Ok(Some(key)) = store.key(index) {
-                keys.push(key);
-            }
-        }
-        Ok(keys)
-    }
-
-    pub(super) fn contains(key: &str) -> Result<bool, String> {
-        Ok(get(key)?.is_some())
-    }
-}
-
-/// The encrypted file `storage_desktop` keeps.
+/// The encrypted file `desktop` keeps.
 #[cfg(all(desktop, any(windows, target_os = "macos", target_os = "linux")))]
 mod backend {
-    pub(super) use crate::storage_desktop::{clear, get, keys, remove, set};
+    pub(super) use super::desktop::{clear, get, keys, remove, set};
 
     /// Makes the app's key on the first run.
     pub(super) fn prepare() -> Result<(), String> {

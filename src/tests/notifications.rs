@@ -1,8 +1,8 @@
-use super::production_source;
+use super::{NOTIFICATIONS, production_source};
 
 #[test]
 fn notifications_survive_reboots_without_claiming_exact_alarms() {
-    let source = production_source(include_str!("../notifications.rs"));
+    let source = production_source(NOTIFICATIONS);
     let plugin = include_str!(
         "../android/notifications/src/main/kotlin/dev/dioxus/g3_native_plugins/notifications/NotificationsPlugin.kt",
     );
@@ -87,7 +87,7 @@ fn notifications_survive_reboots_without_claiming_exact_alarms() {
 
 #[test]
 fn foreground_service_is_declared_only_by_its_feature() {
-    let source = production_source(include_str!("../notifications.rs"));
+    let source = production_source(NOTIFICATIONS);
     let cargo = include_str!("../../Cargo.toml");
     let plugin = include_str!(
         "../android/notifications/src/main/kotlin/dev/dioxus/g3_native_plugins/notifications/NotificationsPlugin.kt",

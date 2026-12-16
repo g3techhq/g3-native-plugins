@@ -1,4 +1,7 @@
-use super::{jni_classes, production_source, rust_source_declaring};
+use super::{
+    CLIPBOARD, DEEP_LINKS, GEOLOCATION, NOTIFICATIONS, STORAGE, jni_classes, production_source,
+    rust_source_declaring,
+};
 
 #[test]
 fn android_plugins_resolve_classes_through_the_app_loader() {
@@ -20,15 +23,15 @@ fn android_plugins_resolve_classes_through_the_app_loader() {
         include_str!("../auth.rs"),
         include_str!("../back_button.rs"),
         include_str!("../camera_microphone.rs"),
-        include_str!("../clipboard.rs"),
-        include_str!("../deep_links.rs"),
+        CLIPBOARD,
+        DEEP_LINKS,
         include_str!("../external_url.rs"),
-        include_str!("../geolocation.rs"),
+        GEOLOCATION,
         include_str!("../in_app_purchases.rs"),
         include_str!("../media.rs"),
-        include_str!("../notifications.rs"),
+        NOTIFICATIONS,
         include_str!("../push_notifications.rs"),
-        include_str!("../storage.rs"),
+        STORAGE,
         include_str!("../updater/android.rs"),
     ] {
         let production = production_source(source);

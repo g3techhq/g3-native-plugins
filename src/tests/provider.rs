@@ -1,4 +1,4 @@
-use super::production_source;
+use super::{CLIPBOARD, STORAGE, production_source};
 
 #[test]
 fn native_plugins_provider_owns_plugin_construction() {
@@ -50,10 +50,10 @@ fn native_plugins_provider_owns_plugin_construction() {
 fn immediate_plugins_are_copy_handles_on_one_native_object() {
     for (source, handle) in [
         (include_str!("../appearance.rs"), "SystemAppearance"),
-        (include_str!("../clipboard.rs"), "Clipboard"),
+        (CLIPBOARD, "Clipboard"),
         (include_str!("../external_url.rs"), "ExternalUrl"),
         (include_str!("../safe_area.rs"), "SafeArea"),
-        (include_str!("../storage.rs"), "KeyValueStore"),
+        (STORAGE, "KeyValueStore"),
     ] {
         let source = production_source(source);
         let declaration = format!("#[derive(Debug, Clone, Copy, Default)]\npub struct {handle};");

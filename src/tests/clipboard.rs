@@ -1,9 +1,9 @@
-use super::production_source;
+use super::{CLIPBOARD, production_source};
 
 #[test]
 fn ios_clipboard_plugin_supports_copy_and_scene_safe_share() {
     let swift = include_str!("../ios/Sources/ClipboardPlugin.swift");
-    let rust = include_str!("../clipboard.rs");
+    let rust = CLIPBOARD;
     assert!(rust.contains("pub async fn copy_to_clipboard(&self, text: String)"));
     assert!(rust.contains(
         "pub fn copyToClipboardFromRust(this: &ClipboardPlugin, text: String) -> String;",
@@ -18,7 +18,7 @@ fn ios_clipboard_plugin_supports_copy_and_scene_safe_share() {
 
 #[test]
 fn desktop_clipboard_copies_for_real_and_shares_on_windows() {
-    let rust = production_source(include_str!("../clipboard.rs"));
+    let rust = production_source(CLIPBOARD);
     let build = include_str!("../../build.rs");
     // Every desktop, not only macOS: Windows had no NativePlugins at all.
     assert!(build.contains("cargo::rustc-cfg=desktop"));
@@ -46,7 +46,7 @@ fn desktop_clipboard_copies_for_real_and_shares_on_windows() {
 
 #[test]
 fn web_clipboard_reports_a_refusal_and_external_urls_open_everywhere() {
-    let clipboard = production_source(include_str!("../clipboard.rs"));
+    let clipboard = production_source(CLIPBOARD);
     let external_url = production_source(include_str!("../external_url.rs"));
     let manifest = include_str!("../../Cargo.toml");
     // The browser's answer is a promise; only awaiting it shows a refusal.
