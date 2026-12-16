@@ -1,0 +1,67 @@
+//! Source tests for the contracts between the Rust side and the Kotlin and
+//! Swift sides (event names, method names, message shapes), which no build
+//! on one platform checks.
+
+mod android;
+mod appearance;
+mod auth;
+mod back_button;
+mod camera_microphone;
+mod clipboard;
+mod deep_links;
+mod geolocation;
+mod hosted;
+mod in_app_purchases;
+mod ios;
+mod media;
+mod notifications;
+mod provider;
+mod storage;
+mod updater;
+
+fn production_source(source: &str) -> &str {
+    source
+        .split("#[cfg(test)]")
+        .next()
+        .expect("source should split before tests")
+}
+
+/// The classes named in a module's Rust source, which the bridge resolves
+/// through `loadClass` at run time.
+fn jni_classes(source: &str) -> Vec<String> {
+    const PREFIX: &str = "dev.dioxus.g3_native_plugins.";
+    let mut found: Vec<String> = Vec::new();
+    for (index, _) in source.match_indices(PREFIX) {
+        let tail = &source[index..];
+        let end = tail
+            .find(|character: char| {
+                !(character.is_ascii_alphanumeric() || character == '.' || character == '_')
+            })
+            .unwrap_or(tail.len());
+        let name = tail[..end].trim_end_matches('.').to_owned();
+        // The class names only, not a package namespace or an intent action.
+        if name.split('.').count() == 5 && name.ends_with("Plugin") && !found.contains(&name) {
+            found.push(name);
+        }
+    }
+    found
+}
+
+/// The `.rs` file under `directory` that declares the Kotlin module.
+fn rust_source_declaring(directory: &std::path::Path, module: &str) -> Option<String> {
+    let declaration = format!("manganis::ffi(\"src/android/{module}\")");
+    for entry in std::fs::read_dir(directory).ok()?.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            if let Some(found) = rust_source_declaring(&path, module) {
+                return Some(found);
+            }
+        } else if path.extension().is_some_and(|extension| extension == "rs") {
+            let source = std::fs::read_to_string(&path).ok()?;
+            if source.contains(&declaration) {
+                return Some(source);
+            }
+        }
+    }
+    None
+}
