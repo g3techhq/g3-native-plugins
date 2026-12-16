@@ -87,3 +87,7 @@ pub(super) fn in_front() -> bool {
         .and_then(|visible| visible.as_bool())
         .unwrap_or(false)
 }
+
+/// A page's notifications carry no buttons, so there is nothing to tell the
+/// browser.
+pub(super) fn register(_types: &[super::ActionType]) {}

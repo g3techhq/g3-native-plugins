@@ -32,6 +32,7 @@ const NOTIFICATIONS: &str = concat!(
     include_str!("../notifications/local.rs"),
     include_str!("../notifications/web.rs"),
     include_str!("../notifications/desktop.rs"),
+    include_str!("../notifications/macos.rs"),
     include_str!("../notifications/mod.rs"),
 );
 const DEEP_LINKS: &str = concat!(

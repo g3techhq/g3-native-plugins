@@ -139,7 +139,7 @@ if geolocation.is_supported() {
 | `safe-area` | yes | `env()` | `env()` | n/a | The status bar, cutout and gesture-bar insets of an edge-to-edge page, as CSS variables g3-ui reads; and hiding the system bars. Started by the provider. Only Android needs it; iOS and browsers report `env(safe-area-inset-*)` correctly. |
 | `storage` | yes | yes | yes\* | yes\*\* | Key-value storage. Keystore AES-GCM / Keychain. \*Web is `localStorage` and **not** encrypted. \*\*AES-GCM in a file under a key Credential Manager (Windows), the Keychain (macOS) or the Secret Service (Linux: GNOME Keyring, KWallet) keeps; a Linux session without a Secret Service reports an error. |
 | `media` | yes | yes | yes | yes | Background playback, the system's media controls, and Now Playing metadata, from the player's `data-*` attributes. A browser, and a desktop app's WebView, use the Media Session API and their own picture-in-picture. On iOS a `<video>` plays on after the app leaves the foreground only in picture-in-picture. |
-| `notifications` | yes | yes | yes | yes | Local notifications: now or scheduled, buttons and replies, Android channels. A browser uses the Notification API (text only, desktop browsers; Android Chrome refuses page notifications), desktop Windows toasts, macOS Notification Center or the freedesktop service, with buttons. Off mobile a schedule fires only while the app runs. |
+| `notifications` | yes | yes | yes | yes | Local notifications: now or scheduled, buttons and replies, Android channels. A browser uses the Notification API (text only, desktop browsers; Android Chrome refuses page notifications), desktop Windows toasts, macOS's UserNotifications framework (in a signed `.app`) or the freedesktop service, with buttons. Off mobile a schedule fires only while the app runs. |
 | `foreground-service` | yes | no | no | no | An ongoing notification whose foreground service keeps the app running, so its buttons work from the background. Turns on `notifications`. |
 | `push-notifications` | yes | yes | yes | no | Remote push: FCM on Android, APNs on iOS, Web Push in a browser (a service worker this crate ships, and the app's VAPID key from `set_web_push_key`). Turns on `notifications`. |
 | `updater` | yes | yes | deploy | yes | Signed updates of the installed app, from a Tauri-style update server, or the store page for a store build. Android installs the APK with `updater-install`; Windows, macOS and Linux install too; iOS opens an ad hoc or enterprise install link. A web build is updated by deploying it. See [App updates](#app-updates). |
@@ -1245,19 +1245,29 @@ Cancelling, removing, channels and action types answer at once on both and
 stay synchronous.
 
 The same code runs in a browser and on desktop, where the app shows the
-notifications itself: the browser's Notification API, and Windows toasts,
-macOS Notification Center or the freedesktop notification service through
-`notify-rust`. A click comes back through `next_event()` as the same `tap`
-action, and a delivery as `Received`. What differs there:
+notifications itself: the browser's Notification API; on macOS the
+UserNotifications framework, as on iOS; and Windows toasts or the freedesktop
+notification service through `notify-rust`. A click comes back through
+`next_event()` as the same `tap` action, and a delivery as `Received`. What
+differs there:
 
 - **A schedule fires only while the app runs.** There is no system alarm to
   hand it to, so the app keeps the timer.
 - **A browser page shows text only.** Buttons and replies need a service
   worker, and Android Chrome refuses page notifications altogether, so there
   `show` answers `Err`. `request_permissions` raises the browser's prompt.
-- **Desktop shows buttons** and reports which was pressed, but has no reply
-  field. Desktop apps need no permission (macOS asks the user itself the
-  first time). On Windows an app without its own registered app id shows
+- **macOS needs a signed `.app`** (`dx bundle`, or the `.app` `dx build` and
+  `dx serve` make). Ad-hoc signing is enough, but `dx bundle` without a
+  signing identity leaves the bundle itself unsigned, and macOS then refuses
+  to ask: `request_permissions` answers `Err` with macOS's reason. Sign it
+  with `codesign --force --deep --sign - <App>.app`. There notifications
+  carry the app's own name and icon, `request_permissions` raises macOS's
+  prompt (a first `show` raises it too), buttons and replies work, and
+  `Received` means macOS delivered it while the app was in front. A bare binary, as under `cargo run`, falls back to
+  `notify-rust`, which macOS no longer reliably displays.
+- **Windows and Linux show buttons** and report which was pressed, but have
+  no reply field, and need no permission. On Windows an app without its own
+  registered app id shows
   its toasts under "Windows PowerShell"; that includes one installed from
   `dx bundle`, whose installer gives its Start menu shortcut no app id.
 - Channels and the foreground service are Android's own, and do nothing

@@ -545,6 +545,8 @@ impl Notifications {
             #[cfg(target_os = "ios")]
             prepareFromRust(plugin)?;
         }
+        #[cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))]
+        platform::prepare();
         Ok(())
     }
 
@@ -569,11 +571,8 @@ impl Notifications {
     /// or Android before 13, which grants at install) this answers at once
     /// with the state as it is.
     pub async fn request_permissions(&self) -> Result<PermissionState, String> {
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         return platform::request().await;
-
-        #[cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))]
-        return Ok(platform::permission());
 
         #[cfg(any(target_os = "android", target_os = "ios"))]
         {
@@ -916,12 +915,23 @@ mod local;
 #[path = "web.rs"]
 mod platform;
 
-/// The desktop's own notifications: Windows toasts, macOS Notification
-/// Center, and the freedesktop notification service on Linux, through
-/// `notify-rust`.
+/// The desktop's own notifications: Windows toasts and the freedesktop
+/// notification service on Linux through `notify-rust`, and on macOS the
+/// UserNotifications framework (`macos.rs`) in a `.app`.
 #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
 #[path = "desktop.rs"]
 mod platform;
+
+/// macOS notifications through the UserNotifications framework, as on iOS:
+/// under the app's own name and icon, behind the app's own permission, with
+/// buttons as categories, and taps reported by the notification center's
+/// delegate. The framework needs a `.app` with a bundle identifier (outside
+/// one it throws), so a bare binary, as under `cargo run`, keeps `notify-rust`.
+///
+/// Schedules stay with `local`'s timers, as on Windows and Linux: the
+/// notification is handed over when it is due, while the app runs.
+#[cfg(target_os = "macos")]
+mod macos;
 
 #[cfg(test)]
 mod tests {

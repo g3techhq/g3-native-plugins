@@ -199,3 +199,38 @@ fn push_keeps_firebase_out_of_local_only_apps() {
     assert!(swift.contains("didRegisterForRemoteNotificationsWithDeviceToken"));
     assert!(swift.contains("registerForRemoteNotifications()"));
 }
+
+#[test]
+fn macos_notifications_use_the_apps_own_user_notifications() {
+    let macos = include_str!("../notifications/macos.rs");
+    let desktop = include_str!("../notifications/desktop.rs");
+    // The current framework, under the app's bundle, with its delegate.
+    assert!(macos.contains("UNUserNotificationCenter::currentNotificationCenter()"));
+    assert!(macos.contains("impl UNUserNotificationCenterDelegate for Delegate"));
+    assert!(
+        macos.contains(
+            "userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:"
+        )
+    );
+    assert!(
+        macos.contains("userNotificationCenter:willPresentNotification:withCompletionHandler:")
+    );
+    assert!(macos.contains("UNNotificationDefaultActionIdentifier"));
+    assert!(macos.contains("TAP_ACTION.to_string()"));
+    // A first show asks rather than being dropped, and a refusal is an Err.
+    assert!(macos.contains("Some(UNAuthorizationStatus::NotDetermined) => {"));
+    assert!(
+        macos.contains("Some(UNAuthorizationStatus::Denied) => return Err(DENIED.to_string()),")
+    );
+    // macOS refusing to ask at all (an unsigned bundle) is an Err, not Denied.
+    assert!(macos.contains("macOS would not ask for notification permission"));
+    // The permission prompt wakes its future; nothing polls.
+    assert!(macos.contains("crate::notify::wake(\"notifications\", \"permissions\")"));
+    // Outside a .app the framework throws: every desktop entry point checks
+    // first, and the rest stays on notify-rust.
+    assert!(macos.contains("bundle.bundleIdentifier().is_some()"));
+    assert_eq!(desktop.matches("if super::macos::available() {").count(), 7);
+    assert!(desktop.contains("notify_rust::Notification::new()"));
+    // macOS reports a foreground delivery itself; notify-rust cannot.
+    assert!(desktop.contains("return false;"));
+}

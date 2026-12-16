@@ -35,10 +35,19 @@ Plugins aim to run everywhere from one call site, with no `cfg` in the app.
   fullscreen.
 - `notifications` in a browser and on desktop. The browser uses the
   Notification API (text only; Android Chrome refuses page notifications),
-  desktop Windows toasts, macOS Notification Center or the freedesktop
-  service through `notify-rust`, with buttons. A click comes back through
-  `next_event()` as the same `tap` action. Off mobile a schedule is a timer
-  the app keeps, so it fires only while the app runs.
+  Windows toasts and the freedesktop service go through `notify-rust`, with
+  buttons. A click comes back through `next_event()` as the same `tap`
+  action. Off mobile a schedule is a timer the app keeps, so it fires only
+  while the app runs.
+- `notifications` on macOS: the UserNotifications framework, as on iOS,
+  under the app's own name and icon (through `notify-rust` they went out as
+  Finder over a deprecated API, and current macOS dropped them silently).
+  `check_permissions` and `request_permissions` answer for the app, a first
+  `show` raises the prompt, buttons and replies work, a click reaches
+  `next_event()`, and `Received` means macOS delivered it while the app was
+  in front. It needs a signed `.app` (ad-hoc is enough); where macOS refuses
+  to ask, as for an unsigned bundle, `request_permissions` answers `Err` with
+  its reason. A bare binary (`cargo run`) keeps `notify-rust`.
 - `geolocation` on desktop. Windows uses its location service, and a
   refusal names the "Let desktop apps access your location" setting. macOS
   uses CoreLocation, with a delegate on the main thread's run loop and the

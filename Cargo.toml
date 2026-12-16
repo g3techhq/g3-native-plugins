@@ -101,6 +101,26 @@ objc2-foundation = { version = "0.3", optional = true, default-features = false,
     "NSNotification",
     "NSOperation",
     "NSString",
+    "NSBundle",
+    "NSDictionary",
+    "NSSet",
+] }
+# Notifications on macOS: the UserNotifications framework, under the app's own
+# bundle identifier, as on iOS.
+objc2-user-notifications = { version = "0.3", optional = true, default-features = false, features = [
+    "std",
+    "bitflags",
+    "block2",
+    "UNNotification",
+    "UNNotificationAction",
+    "UNNotificationCategory",
+    "UNNotificationContent",
+    "UNNotificationRequest",
+    "UNNotificationResponse",
+    "UNNotificationSettings",
+    "UNNotificationSound",
+    "UNNotificationTrigger",
+    "UNUserNotificationCenter",
 ] }
 
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
@@ -156,7 +176,7 @@ external-url = []
 geolocation = ["dep:wasm-bindgen-futures", "dep:windows", "dep:block2", "dep:objc2", "dep:objc2-core-location", "dep:objc2-foundation", "dep:zbus", "dep:futures-util"]
 in-app-purchases = []
 media = ["dep:wasm-bindgen-futures", "dioxus/document"]
-notifications = ["dep:notify-rust", "dep:wasm-bindgen-futures"]
+notifications = ["dep:notify-rust", "dep:wasm-bindgen-futures", "dep:block2", "dep:objc2", "dep:objc2-foundation", "dep:objc2-user-notifications"]
 # Android: a foreground service behind an ongoing notification, so its
 # buttons are acted on while the app is in the background. Its own feature
 # because it adds a service and permissions to the app's manifest.

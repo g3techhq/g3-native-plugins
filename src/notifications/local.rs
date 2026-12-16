@@ -140,6 +140,25 @@ pub(super) fn acted(id: i32, action_id: String, input: Option<String>) {
     }
 }
 
+/// As [`acted`], for a platform that knows the notification itself: one
+/// shown before this launch is not in the store, and `shown` stands in.
+#[cfg(target_os = "macos")]
+pub(super) fn acted_on(shown: DeliveredNotification, action_id: String, input: Option<String>) {
+    let notification = store().active.remove(&shown.id).unwrap_or(shown);
+    push(NotificationEvent::Action {
+        action_id,
+        input,
+        notification,
+    });
+}
+
+/// The platform delivered a notification while the app was in front.
+#[cfg(target_os = "macos")]
+pub(super) fn received(shown: DeliveredNotification) {
+    let notification = store().active.get(&shown.id).cloned().unwrap_or(shown);
+    push(NotificationEvent::Received { notification });
+}
+
 /// The notification left the screen without an action.
 pub(super) fn closed(id: i32) {
     store().active.remove(&id);
@@ -199,4 +218,5 @@ pub(super) fn remove_active(ids: Option<&[i32]>) {
 
 pub(super) fn register(types: &[ActionType]) {
     store().types = types.to_vec();
+    super::platform::register(types);
 }

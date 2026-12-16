@@ -1,15 +1,49 @@
 use crate::permissions::PermissionState;
 
-/// Desktop apps may notify without asking; macOS asks the user itself
-/// the first time.
+/// macOS answers for a `.app`; Windows and Linux let desktop apps notify
+/// without asking.
 pub(super) fn permission() -> PermissionState {
+    #[cfg(target_os = "macos")]
+    if super::macos::available() {
+        return super::macos::permission();
+    }
     PermissionState::Granted
+}
+
+pub(super) async fn request() -> Result<PermissionState, String> {
+    #[cfg(target_os = "macos")]
+    if super::macos::available() {
+        return super::macos::request().await;
+    }
+    Ok(permission())
+}
+
+/// macOS: take over the notification center's delegate, so taps reach the
+/// app, including the one that launched it.
+pub(super) fn prepare() {
+    #[cfg(target_os = "macos")]
+    if super::macos::available() {
+        super::macos::prepare();
+    }
+}
+
+/// macOS: the action types become notification categories. Elsewhere the
+/// buttons go with each notification.
+pub(super) fn register(_types: &[super::ActionType]) {
+    #[cfg(target_os = "macos")]
+    if super::macos::available() {
+        super::macos::register(_types);
+    }
 }
 
 pub(super) fn show(
     notification: &super::Notification,
     buttons: &[super::Action],
 ) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    if super::macos::available() {
+        return super::macos::show(notification);
+    }
     let mut shown = notify_rust::Notification::new();
     shown.summary(&notification.title);
     if let Some(body) = &notification.body {
@@ -57,8 +91,13 @@ fn wait(id: i32, handle: notify_rust::NotificationHandle) {
 }
 
 /// The desktop keeps its notifications in its own history; the plugin
-/// forgets one, and the service closes it where it can.
-pub(super) fn close(_id: i32) {}
+/// forgets one, and macOS takes it out of Notification Center.
+pub(super) fn close(_id: i32) {
+    #[cfg(target_os = "macos")]
+    if super::macos::available() {
+        super::macos::close(_id);
+    }
+}
 
 /// One sleeping thread per armed schedule. A cancelled or replaced one
 /// finds a newer generation when it wakes, and does nothing.
@@ -72,8 +111,13 @@ pub(super) fn arm(id: i32, generation: u64, at_ms: i64) {
         });
 }
 
-/// Whether the app is in front is not something the plugin can see on
-/// desktop; it reports each delivery as received.
+/// Whether the app is in front is not something `notify-rust` can see, so
+/// with it each delivery counts as received. macOS reports a delivery to an
+/// app in front itself, through its delegate.
 pub(super) fn in_front() -> bool {
+    #[cfg(target_os = "macos")]
+    if super::macos::available() {
+        return false;
+    }
     true
 }
