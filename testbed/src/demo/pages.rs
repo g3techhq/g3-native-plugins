@@ -324,6 +324,17 @@ pub fn Media() -> Element {
     use_hook(move || {
         let _ = media.prepare();
     });
+    // The outcome of a picture-in-picture request, for the log: the screen
+    // shows only what the call returned.
+    use_future(|| async {
+        let mut changes = document::eval(
+            "window.addEventListener('g3mediapictureinpicturechange', (event) => \
+             dioxus.send(event.detail.active));",
+        );
+        while let Ok(active) = changes.recv::<bool>().await {
+            dioxus::logger::tracing::info!("G3TESTBED media.pip ok active: {active}");
+        }
+    });
 
     rsx! {
         div {
@@ -487,9 +498,12 @@ pub fn Appearance() -> Element {
     });
 
     let scheme = |dark: bool| if dark { "dark" } else { "light" };
-    // Android's WebView misreports the theme; iOS's reports it truly, and
-    // `dark()` answers `None` there.
-    let webview_true = dark().is_none();
+    // Android's WebView misreports the theme; iOS's reports it truly. Red
+    // only where the WebView and the system disagree.
+    let webview_true = match (webview(), dark()) {
+        (Some(webview), Some(system)) => webview == system,
+        _ => true,
+    };
     let how = if cfg!(target_os = "ios") {
         "Switch Dark Mode in Control Center or Settings."
     } else {

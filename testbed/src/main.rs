@@ -119,6 +119,16 @@ fn Harness() -> Element {
         reporter.result("storage", round_trip);
 
         reporter.result("deep-links", plugins.deep_links.prepare());
+        reporter.result("appearance.dark", Ok(plugins.appearance.dark()));
+        reporter.text(
+            "app-info",
+            g3_native_plugins::installed_app_info().and_then(|info| {
+                info.map(|value| {
+                    format!("{} {} ({})", value.identifier, value.version, value.build)
+                })
+                .ok_or_else(|| "Native metadata is unavailable on this platform".into())
+            }),
+        );
         reporter.result(
             "geolocation.permissions",
             plugins.geolocation.check_permissions(),
@@ -188,6 +198,13 @@ fn Harness() -> Element {
                     break;
                 }
             }
+        }
+    });
+
+    use_future(move || async move {
+        let appearance = plugins.appearance;
+        while let Some(dark) = appearance.dark_changed().await {
+            reporter.record("appearance.changed", Status::Pass, format!("dark: {dark}"));
         }
     });
 
@@ -281,6 +298,7 @@ fn Harness() -> Element {
             cards::MediaCard {}
             cards::ExternalUrlCard {}
             cards::AppInfoCard {}
+            cards::AppearanceCard {}
             cards::PurchasesCard {}
             cards::AuthCard {}
             cards::NotificationsCard {}

@@ -413,6 +413,22 @@ pub fn AppInfoCard() -> Element {
 }
 
 #[component]
+pub fn AppearanceCard() -> Element {
+    let plugins = use_context::<NativePlugins>();
+    let reporter = use_context::<Reporter>();
+
+    rsx! {
+        Card { title: "Appearance", what: "Light or dark, and the switch between them",
+            Check { area: "appearance.dark", label: "dark()" }
+            Check { area: "appearance.changed", label: "dark_changed(): switch the system theme" }
+            Action { label: "Ask dark()", onclick: move |_| {
+                reporter.result("appearance.dark", Ok(plugins.appearance.dark()));
+            } }
+        }
+    }
+}
+
+#[component]
 pub fn PurchasesCard() -> Element {
     let plugins = use_context::<NativePlugins>();
     let reporter = use_context::<Reporter>();
