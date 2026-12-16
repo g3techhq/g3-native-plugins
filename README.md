@@ -222,9 +222,9 @@ dioxus = "=0.8.0-alpha.4"
 g3-native-plugins = { version = "0.6", features = ["clipboard", "auth", "external-url"] }
 ```
 
-0.5 builds against Dioxus `=0.8.0-alpha.4`; the 0.4 releases are for Dioxus
-0.7.9. That works with upstream Dioxus 0.8.0-alpha.4 and its `dx`, with three
-exceptions that need the [Gateway3B fork](https://github.com/Gateway3B/dioxus)
+0.5 and later build against Dioxus `=0.8.0-alpha.4`; the 0.4 releases are for
+Dioxus 0.7.9. That works with upstream Dioxus 0.8.0-alpha.4 and its `dx`, with
+three exceptions that need the [Gateway3B fork](https://github.com/Gateway3B/dioxus)
 (upstream `main` plus the g3 commits):
 
 - **Hosted mode** (`hosted-page`, `hosted-host`) exists only in the fork.
