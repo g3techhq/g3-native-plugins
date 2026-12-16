@@ -1256,14 +1256,16 @@ differs there:
 - **A browser page shows text only.** Buttons and replies need a service
   worker, and Android Chrome refuses page notifications altogether, so there
   `show` answers `Err`. `request_permissions` raises the browser's prompt.
-- **macOS needs a signed `.app`** (`dx bundle`, or the `.app` `dx build` and
-  `dx serve` make). Ad-hoc signing is enough, but `dx bundle` without a
-  signing identity leaves the bundle itself unsigned, and macOS then refuses
-  to ask: `request_permissions` answers `Err` with macOS's reason. Sign it
-  with `codesign --force --deep --sign - <App>.app`. There notifications
-  carry the app's own name and icon, `request_permissions` raises macOS's
-  prompt (a first `show` raises it too), buttons and replies work, and
-  `Received` means macOS delivered it while the app was in front. A bare binary, as under `cargo run`, falls back to
+- **macOS needs a signed `.app`**; ad-hoc signing is enough. The fork's
+  `dx bundle` signs ad-hoc when no signing identity is set (since
+  Gateway3B/dioxus `247b1fb22`). Upstream `dx bundle`, and `dx build` or
+  `dx serve` without `--codesign`, leave the bundle unsigned, and macOS then
+  refuses to ask: `request_permissions` answers `Err` with macOS's reason.
+  Sign such a bundle with `codesign --force --deep --sign - <App>.app`. In a
+  signed `.app` notifications carry the app's own name and icon,
+  `request_permissions` raises macOS's prompt (a first `show` raises it too),
+  buttons and replies work, and `Received` means macOS delivered it while the
+  app was in front. A bare binary, as under `cargo run`, falls back to
   `notify-rust`, which macOS no longer reliably displays.
 - **Windows and Linux show buttons** and report which was pressed, but have
   no reply field, and need no permission. On Windows an app without its own
