@@ -53,6 +53,8 @@ public class GeolocationPlugin: NSObject, CLLocationManagerDelegate {
     private var manager: CLLocationManager?
     private var timeoutWork: DispatchWorkItem?
     private var pendingHighAccuracy = false
+    /// Updating continuously after a request found no fix yet.
+    private var updating = false
 
     override public init() {
         super.init()
@@ -200,6 +202,17 @@ public class GeolocationPlugin: NSObject, CLLocationManagerDelegate {
     }
 
     public func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        // No fix yet, as just after location is switched on: keep looking until
+        // the request times out, rather than failing a request that a second
+        // later would succeed. Updating keeps retrying where requestLocation
+        // gives up.
+        if (error as? CLError)?.code == .locationUnknown {
+            if timeoutWork != nil {
+                updating = true
+                manager.startUpdatingLocation()
+            }
+            return
+        }
         finish(Self.errorJson("Could not get a location: \(error.localizedDescription)"))
     }
 
@@ -261,6 +274,10 @@ public class GeolocationPlugin: NSObject, CLLocationManagerDelegate {
         timeoutWork?.cancel()
         timeoutWork = nil
         pendingHighAccuracy = false
+        if updating {
+            updating = false
+            manager?.stopUpdatingLocation()
+        }
     }
 
     private static func errorJson(_ message: String) -> String {

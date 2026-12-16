@@ -839,14 +839,25 @@ mod macos_location {
 
         unsafe impl CLLocationManagerDelegate for Delegate {
             #[unsafe(method(locationManager:didUpdateLocations:))]
-            fn did_update(&self, _manager: &CLLocationManager, locations: &NSArray<CLLocation>) {
+            fn did_update(&self, manager: &CLLocationManager, locations: &NSArray<CLLocation>) {
                 if let Some(location) = locations.lastObject() {
+                    unsafe { manager.stopUpdatingLocation() };
                     finish(Ok(fix(&location)));
                 }
             }
 
             #[unsafe(method(locationManager:didFailWithError:))]
-            fn did_fail(&self, _manager: &CLLocationManager, error: &NSError) {
+            fn did_fail(&self, manager: &CLLocationManager, error: &NSError) {
+                // kCLErrorLocationUnknown: no fix yet, as just after location is
+                // switched on. Keep looking until the request times out, rather
+                // than failing a request that a second later would succeed.
+                if error.code() == 0 {
+                    if LOCATING.load(Ordering::SeqCst) != 0 {
+                        unsafe { manager.startUpdatingLocation() };
+                    }
+                    return;
+                }
+                unsafe { manager.stopUpdatingLocation() };
                 // kCLErrorDenied
                 let message = if error.code() == 1 {
                     "Geolocation failed: location is off for this app (System Settings > Privacy & Security > Location Services)".to_string()
@@ -1003,6 +1014,7 @@ mod macos_location {
                         std::thread::sleep(timeout);
                         if GENERATION.load(Ordering::SeqCst) == generation {
                             finish(Err("Geolocation timed out".into()));
+                            with_manager(|manager| unsafe { manager.stopUpdatingLocation() });
                         }
                     })
                     .map(|_| ())

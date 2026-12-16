@@ -6,6 +6,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- `geolocation` on iOS and macOS: `current_position` keeps looking until its
+  timeout when CoreLocation has no fix yet (`kCLErrorLocationUnknown`), as
+  just after location is switched on, instead of failing at once.
+
 ## [0.6.0] - 2026-12-15
 
 Plugins aim to run everywhere from one call site, with no `cfg` in the app.

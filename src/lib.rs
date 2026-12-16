@@ -830,6 +830,14 @@ mod tests {
         assert!(swift.contains("locationManagerDidChangeAuthorization"));
         // Negative CoreLocation accuracies mean invalid, not precise.
         assert!(swift.contains("location.verticalAccuracy >= 0"));
+        // "No fix yet" keeps looking until the timeout instead of failing, and
+        // the updates that does it stop when the request settles.
+        assert!(swift.contains("(error as? CLError)?.code == .locationUnknown"));
+        assert!(swift.contains("manager.startUpdatingLocation()"));
+        assert!(swift.contains("manager?.stopUpdatingLocation()"));
+        assert!(source.contains("if error.code() == 0 {"));
+        assert!(source.contains("manager.startUpdatingLocation()"));
+        assert_eq!(source.matches("manager.stopUpdatingLocation()").count(), 3);
     }
 
     #[test]
