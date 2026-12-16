@@ -16,6 +16,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `geolocation` on iOS and macOS: `current_position` keeps looking until its
   timeout when CoreLocation has no fix yet (`kCLErrorLocationUnknown`), as
   just after location is switched on, instead of failing at once.
+- `geolocation` in a browser: `request_permissions` answers as soon as the
+  user picks on the prompt, and at once when the browser already has an
+  answer. It used to wait for the position it asked for, up to a minute when
+  no fix came.
 
 ### Changed
 

@@ -894,7 +894,8 @@ still use it directly.
 The same code runs in a browser, on the Geolocation API. The browser asks its
 own question, and only on an HTTPS page (or `localhost`). It has no prompt
 apart from a position request, so there `request_permissions` asks for a
-position (a cached one will do) and reports whether the browser allowed it.
+position (a cached one will do) and answers as soon as the user picks, without
+waiting for the fix; when the browser already has an answer it returns at once.
 `check_permissions` reads the Permissions API, which answers with a promise:
 its first read says `Prompt` until the browser has answered. Each request
 there runs on its own rather than replacing the one in flight.

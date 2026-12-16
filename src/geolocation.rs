@@ -230,8 +230,8 @@ impl Geolocation {
     /// with the state as it is.
     ///
     /// A browser has no prompt of its own apart from a position request, so
-    /// there this asks for a position (any cached one will do) and reports
-    /// whether the browser allowed it.
+    /// there this asks for a position (any cached one will do) and answers as
+    /// soon as the user has picked, without waiting for the fix.
     pub async fn request_permissions(&self) -> Result<PermissionStatus, String> {
         #[cfg(target_arch = "wasm32")]
         return web::request().await;
@@ -371,19 +371,63 @@ mod web {
         }
     }
 
+    /// Answers as soon as the browser has a decision, not when a fix comes.
+    ///
+    /// A decided state answers at once, as on a phone. Otherwise the only way
+    /// to prompt is to ask for a position, and the Permissions API's `change`
+    /// event answers the moment the user picks; the position's outcome
+    /// decides it where that event never comes (no Permissions API, or
+    /// Firefox's "allow once", which leaves the state at `prompt`). A user who
+    /// allows still waits on nothing: a slow or missing fix no longer holds
+    /// the answer back.
     pub(super) async fn request() -> Result<PermissionStatus, String> {
         let any_fix = PositionOptions {
             enable_high_accuracy: false,
             timeout: 60_000,
             maximum_age: u32::MAX,
         };
-        let state = match locate(any_fix).await {
-            Ok(_) => PermissionState::Granted,
-            Err(error) if code(&error) == Some(PERMISSION_DENIED) => PermissionState::Denied,
-            // Allowed, but no fix came: unavailable or too slow.
-            Err(error) if code(&error).is_some() => PermissionState::Granted,
-            Err(error) => return Err(crate::web::describe("Geolocation failed", &error)),
-        };
+        let options = serde_json::to_string(&any_fix)
+            .map_err(|error| format!("Failed to encode position options: {error}"))?;
+        LOCATING.with(|count| count.set(count.get() + 1));
+        let settled = crate::web::settle(
+            "options",
+            "return new Promise((resolve, reject) => {
+               if (!navigator.geolocation) {
+                 reject(new Error('the Geolocation API is unavailable (it needs HTTPS)'));
+                 return;
+               }
+               let done = false;
+               const finish = (state) => { if (!done) { done = true; resolve(state); } };
+               // Allowed but no fix (unavailable, or too slow) is still allowed.
+               const ask = () => navigator.geolocation.getCurrentPosition(
+                 () => finish('granted'),
+                 (error) => finish(error.code === 1 ? 'denied' : 'granted'),
+                 JSON.parse(options),
+               );
+               if (!navigator.permissions || !navigator.permissions.query) {
+                 ask();
+                 return;
+               }
+               navigator.permissions.query({ name: 'geolocation' }).then((status) => {
+                 if (status.state !== 'prompt') {
+                   finish(status.state);
+                   return;
+                 }
+                 status.addEventListener('change', () => {
+                   if (status.state !== 'prompt') finish(status.state);
+                 });
+                 ask();
+               }, ask);
+             });",
+            &[JsValue::from_str(&options)],
+        )
+        .await;
+        LOCATING.with(|count| count.set(count.get().saturating_sub(1)));
+        let state = settled
+            .map_err(|error| crate::web::describe("Geolocation failed", &error))?
+            .as_string()
+            .map(|state| crate::web::parse_state(&state))
+            .ok_or_else(|| "the browser returned no permission state".to_string())?;
         crate::web::record("geolocation", state);
         Ok(check())
     }

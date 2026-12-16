@@ -112,7 +112,8 @@ fn watch(name: &'static str) {
     report.forget();
 }
 
-fn parse_state(state: &str) -> PermissionState {
+/// A Permissions API state (`"granted"`, `"denied"`, `"prompt"`).
+pub(crate) fn parse_state(state: &str) -> PermissionState {
     match state {
         "granted" => PermissionState::Granted,
         "denied" => PermissionState::Denied,
