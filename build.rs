@@ -16,7 +16,7 @@
 //! are static and empty, so `dx` passes over them.
 //!
 //! The token list must match `plugins` in `src/ios/Package.swift`; a source
-//! test in `src/lib.rs` checks that it does.
+//! test in `src/tests/ios.rs` checks that it does.
 
 use std::{env, fs, path::Path};
 

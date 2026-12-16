@@ -23,7 +23,7 @@ import PackageDescription
 // plugin.
 //
 // Keep `plugins` in step with `SWIFT_PLUGINS` in `build.rs`; a source test in
-// `src/lib.rs` checks the two lists match.
+// `src/tests/ios.rs` checks the two lists match.
 
 struct Plugin {
     let token: String

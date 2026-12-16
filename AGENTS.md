@@ -29,8 +29,14 @@ with apps and must stay true.
 ## Map
 
 ```
-src/lib.rs              NativePlugins (the handles), NativePluginsProvider, and tests
+src/lib.rs              NativePlugins (the handles) and NativePluginsProvider
 src/<plugin>.rs         The Rust side of each plugin, behind its feature
+src/<plugin>/           A larger plugin: the shared API in mod.rs, one file per
+                        platform (geolocation, notifications, deep_links,
+                        storage, clipboard, updater)
+src/tests/              Source tests of the Rust <-> Kotlin/Swift contracts,
+                        one file per area; helpers in mod.rs, which also lists
+                        each split plugin's files (add a new platform file there)
 src/android_bridge.rs   Shared JNI plumbing
 src/android/<plugin>/   Kotlin for each plugin (a Gradle module)
 src/ios/Sources/        Swift for each plugin
@@ -57,8 +63,8 @@ just pre-push     # format, check, lint, test, typos
    bed on a device or emulator, or a consuming app patched to this checkout),
    or the change says plainly that it was not.
 4. Contracts between Rust and Kotlin or Swift (event names, method names,
-   message shapes) have a source test in `src/lib.rs`, as the back-button
-   ones do.
+   message shapes) have a source test in `src/tests/`, as the back-button
+   ones do (`src/tests/back_button.rs`).
 
 If you could not do one of these, say which and why.
 
