@@ -4,7 +4,7 @@ All notable changes to `g3-native-plugins` are documented here. The format follo
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.6.0] - 2026-12-15
+## [0.6.0] - 2026-12-16
 
 Plugins aim to run everywhere from one call site, with no `cfg` in the app.
 
