@@ -8,6 +8,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `media` on iOS: the page now gets `g3mediapictureinpicturechange` as
+  picture-in-picture starts and ends, as on Android and in a browser, and
+  `enter_picture_in_picture` answers `Err` on a device without
+  picture-in-picture instead of `Ok`. Its docs say what `Ok` means
+  everywhere: the request was made, and the event tells the outcome.
 - `geolocation` on iOS and macOS: `current_position` keeps looking until its
   timeout when CoreLocation has no fix yet (`kCLErrorLocationUnknown`), as
   just after location is switched on, instead of failing at once.

@@ -1,4 +1,5 @@
 import AVFoundation
+import AVKit
 import Foundation
 import MediaPlayer
 import UIKit
@@ -49,7 +50,7 @@ public class MediaPlugin: NSObject {
             // `env(safe-area-inset-*)` to the WebView, so the page only needs
             // to know which platform it is on.
             Self.findWebView()?.evaluateJavaScript(
-                "document.documentElement.dataset.iosApp='true'",
+                "document.documentElement.dataset.iosApp='true';" + Self.pictureInPictureEventsScript,
                 completionHandler: nil
             )
         }
@@ -61,27 +62,56 @@ public class MediaPlugin: NSObject {
     /// and ignored: AVKit takes the aspect ratio from the video track itself
     /// rather than from a caller-supplied hint.
     ///
+    /// Returns an error when the device has no picture-in-picture, and nil
+    /// once the request is made. Whether it starts is the page's
+    /// `g3mediapictureinpicturechange` event, as on Android: WebKit decides
+    /// later, and can still refuse (the Simulator always does).
+    ///
     /// The host must build its `WKWebView` with
     /// `allowsPictureInPictureMediaPlayback` enabled; that configuration is
     /// immutable once the WebView exists, so the plugin cannot set it.
     @objc
-    public func enterPictureInPictureFromRust(_ dimensionsJson: String) {
+    public func enterPictureInPictureFromRust(_ dimensionsJson: String) -> String? {
+        guard AVPictureInPictureController.isPictureInPictureSupported() else {
+            return "This device has no picture-in-picture"
+        }
         let dimensions = dimensionsJson.data(using: .utf8)
             .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
         let width = dimensions?["width"] as? NSNumber
         let height = dimensions?["height"] as? NSNumber
         NSLog("[MediaPlugin] enterPictureInPictureFromRust \(width?.intValue ?? 0)x\(height?.intValue ?? 0), ratio taken from the track")
         DispatchQueue.main.async {
-            let script = """
+            let script = Self.pictureInPictureEventsScript + """
             (() => { const v = document.querySelector('\(Self.videoSelector)');
             if (!v || typeof v.webkitSetPresentationMode !== 'function') return 'missing';
-            v.webkitSetPresentationMode('picture-in-picture'); return 'entered'; })()
+            v.webkitSetPresentationMode('picture-in-picture'); return 'requested'; })()
             """
             Self.findWebView()?.evaluateJavaScript(script) { result, _ in
                 NSLog("[MediaPlugin] picture-in-picture request: \(result ?? "no result")")
             }
         }
+        return nil
     }
+
+    /// Tells the page as picture-in-picture starts and ends, with the same
+    /// `g3mediapictureinpicturechange` event (`detail.active`) Android and a
+    /// browser send. WebKit reports it on the `<video>` as
+    /// `webkitpresentationmodechanged`, which a capturing listener on the
+    /// document hears whichever element it is. Installed once per page, and
+    /// fires once per change.
+    static let pictureInPictureEventsScript = """
+    (() => { if (window.__g3PipEvents) return; window.__g3PipEvents = true;
+    let active = false;
+    document.addEventListener('webkitpresentationmodechanged', (event) => {
+      const v = event.target;
+      if (!(v instanceof HTMLVideoElement) || !v.matches('\(videoSelector)')) return;
+      const now = v.webkitPresentationMode === 'picture-in-picture';
+      if (now === active) return;
+      active = now;
+      window.dispatchEvent(new CustomEvent('g3mediapictureinpicturechange', { detail: { active: now } }));
+    }, true); })();
+
+    """
 
     /// Ask the window to rotate.
     ///

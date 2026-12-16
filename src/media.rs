@@ -11,7 +11,12 @@ unsafe extern "Swift" {
 
     pub fn prepareFromRust(this: &MediaPlugin);
 
-    pub fn enterPictureInPictureFromRust(this: &MediaPlugin, dimensionsJson: String);
+    /// An error when the device has no picture-in-picture, nothing once the
+    /// request is made.
+    pub fn enterPictureInPictureFromRust(
+        this: &MediaPlugin,
+        dimensionsJson: String,
+    ) -> Option<String>;
 
     pub fn setOrientationFromRust(this: &MediaPlugin, orientation: String);
 
@@ -115,6 +120,14 @@ impl Media {
 
     /// Requests picture-in-picture using the supplied source dimensions.
     ///
+    /// `Ok` means the request was made, not that the window is up: the
+    /// system decides afterwards and can still refuse. The page learns the
+    /// outcome from `window`'s `g3mediapictureinpicturechange` event
+    /// (`detail.active`), which Android, iOS and a browser all send as
+    /// picture-in-picture starts and ends. `Err` where it cannot be asked: a
+    /// device without picture-in-picture, or a page with no marked player in a
+    /// browser.
+    ///
     /// iOS accepts the dimensions for a call site shared with Android and
     /// ignores them: AVKit sizes the picture-in-picture window from the video
     /// track rather than from a caller-supplied aspect hint.
@@ -131,8 +144,10 @@ impl Media {
                 "height": height,
             }))
             .map_err(|error| format!("Failed to encode picture-in-picture dimensions: {error}"))?;
-            enterPictureInPictureFromRust(plugin()?, dimensions)?;
-            Ok(())
+            match enterPictureInPictureFromRust(plugin()?, dimensions)? {
+                Some(error) => Err(error),
+                None => Ok(()),
+            }
         }
 
         #[cfg(not(any(target_os = "android", target_os = "ios")))]

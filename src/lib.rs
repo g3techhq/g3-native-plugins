@@ -1112,6 +1112,18 @@ mod tests {
         for action in ["'play'", "'pause'", "'seekbackward'", "'seekforward'"] {
             assert!(swift.contains(&format!("on({action},")), "{action} handler");
         }
+        // Picture-in-picture: an error string when the device has none, and
+        // the outcome as the same page event Android and a browser send.
+        assert!(source.contains("dimensionsJson: String,\n    ) -> Option<String>;"));
+        assert!(source.contains("Some(error) => Err(error),"));
+        assert!(swift.contains(
+            "public func enterPictureInPictureFromRust(_ dimensionsJson: String) -> String? {",
+        ));
+        assert!(swift.contains("AVPictureInPictureController.isPictureInPictureSupported()"));
+        assert!(swift.contains("document.addEventListener('webkitpresentationmodechanged'"));
+        assert!(swift.contains("new CustomEvent('g3mediapictureinpicturechange'"));
+        assert!(swift.contains("detail: { active: now }"));
+        assert!(swift.contains("Self.pictureInPictureEventsScript,"));
     }
 
     #[test]

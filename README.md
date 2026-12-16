@@ -1082,12 +1082,13 @@ give the system controls their text and picture:
 
 What the plugins tell the page:
 
-- On Android, `window` gets `g3mediaplaybackresume` when the app comes back
-  to the foreground, so a page can resume a player the system paused, and
-  `g3mediapictureinpicturechange` (`detail.active`) as picture-in-picture
-  starts and ends. iOS sends neither: WebKit resumes a player it paused on
-  its own, and the `<video>`'s `webkitpresentationmodechanged` reports
-  picture-in-picture. On Android `<html data-android-pip>` is set for the
+- `window` gets `g3mediapictureinpicturechange` (`detail.active`) as
+  picture-in-picture starts and ends, on Android, iOS and in a browser. It is
+  how a page learns the outcome of `enter_picture_in_picture`, whose `Ok`
+  only means the request was made. On Android `window` also gets
+  `g3mediaplaybackresume` when the app comes back to the foreground, so a
+  page can resume a player the system paused; iOS doesn't send that, since
+  WebKit resumes a player it paused on its own. On Android `<html data-android-pip>` is set for the
   duration (to `"true"`), and the plugin's own stylesheet uses it to draw
   only the `data-g3-media` element, on black, with its video filling the
   picture-in-picture window. What the page hides inside it with
