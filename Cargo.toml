@@ -197,6 +197,11 @@ dioxus = { git = "https://github.com/Gateway3B/dioxus", branch = "main" }
 dioxus-signals = { git = "https://github.com/Gateway3B/dioxus", branch = "main" }
 manganis = { git = "https://github.com/Gateway3B/dioxus", branch = "main" }
 
+[lints.rust]
+# `inventory` 0.3.26's `submit!` (used by the hosted routes) names
+# `target_os = "qnx"`, which current rustc does not list yet.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("qnx"))'] }
+
 [lints.clippy]
 cloned_instead_of_copied = "warn"
 allow_attributes_without_reason = "warn"

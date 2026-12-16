@@ -65,6 +65,49 @@ foreground (see [Media](#media)).
 </tr>
 </table>
 
+### Windows
+
+On Windows 11, from a
+`dx build --platform windows --no-default-features --features desktop,demo`
+build of `testbed/`. Toasts come from "Windows PowerShell", since an unbundled
+app has no app id of its own (see [Notifications](#notifications)); Windows has
+no reply field. The media clip shows picture-in-picture rather than Windows'
+own media controls. The share sheet's list of installed apps is blurred, and
+coordinates are masked.
+
+<table>
+<tr>
+<td align="center" valign="top"><a href="https://github.com/g3techhq/g3-native-plugins/blob/main/docs/demos/windows/share.mp4"><img src="https://raw.githubusercontent.com/g3techhq/g3-native-plugins/main/docs/demos/windows/share.webp" width="200" alt="Clipboard and share demo"></a><br><b>Clipboard and share</b></td>
+<td align="center" valign="top"><a href="https://github.com/g3techhq/g3-native-plugins/blob/main/docs/demos/windows/notifications.mp4"><img src="https://raw.githubusercontent.com/g3techhq/g3-native-plugins/main/docs/demos/windows/notifications.webp" width="200" alt="Notifications demo"></a><br><b>Notifications</b></td>
+<td align="center" valign="top"><a href="https://github.com/g3techhq/g3-native-plugins/blob/main/docs/demos/windows/deep-links.mp4"><img src="https://raw.githubusercontent.com/g3techhq/g3-native-plugins/main/docs/demos/windows/deep-links.webp" width="200" alt="Deep links demo"></a><br><b>Deep links</b></td>
+</tr>
+<tr>
+<td align="center" valign="top"><a href="https://github.com/g3techhq/g3-native-plugins/blob/main/docs/demos/windows/media.mp4"><img src="https://raw.githubusercontent.com/g3techhq/g3-native-plugins/main/docs/demos/windows/media.webp" width="200" alt="Background media demo"></a><br><b>Background media</b></td>
+<td align="center" valign="top"><a href="https://github.com/g3techhq/g3-native-plugins/blob/main/docs/demos/windows/geolocation.mp4"><img src="https://raw.githubusercontent.com/g3techhq/g3-native-plugins/main/docs/demos/windows/geolocation.webp" width="200" alt="Geolocation demo"></a><br><b>Geolocation</b></td>
+<td align="center" valign="top"><a href="https://github.com/g3techhq/g3-native-plugins/blob/main/docs/demos/windows/appearance.mp4"><img src="https://raw.githubusercontent.com/g3techhq/g3-native-plugins/main/docs/demos/windows/appearance.webp" width="200" alt="Appearance demo"></a><br><b>Appearance</b></td>
+</tr>
+</table>
+
+### Web
+
+In Chrome on an Android 15 emulator, from `dx serve --web --features web,demo`
+in `testbed/`: the same calls, through the browser's Web Share, Clipboard, Media
+Session and picture-in-picture APIs and `prefers-color-scheme`. There is no
+notifications clip, because Android Chrome refuses page notifications (`show`
+answers `Err` there), and no location clip, because the emulator's Chrome got
+no position fix. Deep links and Back are the browser's own on the web.
+
+<table>
+<tr>
+<td align="center" valign="top"><a href="https://github.com/g3techhq/g3-native-plugins/blob/main/docs/demos/web/share.mp4"><img src="https://raw.githubusercontent.com/g3techhq/g3-native-plugins/main/docs/demos/web/share.webp" width="200" alt="Clipboard and share demo"></a><br><b>Clipboard and share</b></td>
+<td align="center" valign="top"><a href="https://github.com/g3techhq/g3-native-plugins/blob/main/docs/demos/web/external-url.mp4"><img src="https://raw.githubusercontent.com/g3techhq/g3-native-plugins/main/docs/demos/web/external-url.webp" width="200" alt="External URLs demo"></a><br><b>External URLs</b></td>
+</tr>
+<tr>
+<td align="center" valign="top"><a href="https://github.com/g3techhq/g3-native-plugins/blob/main/docs/demos/web/media.mp4"><img src="https://raw.githubusercontent.com/g3techhq/g3-native-plugins/main/docs/demos/web/media.webp" width="200" alt="Background media demo"></a><br><b>Background media</b></td>
+<td align="center" valign="top"><a href="https://github.com/g3techhq/g3-native-plugins/blob/main/docs/demos/web/appearance.mp4"><img src="https://raw.githubusercontent.com/g3techhq/g3-native-plugins/main/docs/demos/web/appearance.webp" width="200" alt="Appearance demo"></a><br><b>Appearance</b></td>
+</tr>
+</table>
+
 ## Platform Support
 
 Every plugin handle exists on every target, and every call compiles
@@ -1214,7 +1257,8 @@ action, and a delivery as `Received`. What differs there:
 - **Desktop shows buttons** and reports which was pressed, but has no reply
   field. Desktop apps need no permission (macOS asks the user itself the
   first time). On Windows an app without its own registered app id shows
-  its toasts under "Windows PowerShell".
+  its toasts under "Windows PowerShell"; that includes one installed from
+  `dx bundle`, whose installer gives its Start menu shortcut no app id.
 - Channels and the foreground service are Android's own, and do nothing
   elsewhere.
 

@@ -270,8 +270,10 @@ pub fn DeepLinks() -> Element {
         p { class: "note",
             if cfg!(target_os = "ios") {
                 "Try g3testbed://open/… or a Universal Link."
-            } else {
+            } else if cfg!(target_os = "android") {
                 "Try g3testbed://open/… or a verified App Link."
+            } else {
+                "Try a g3testbed://open/… link."
             }
         }
     }
@@ -506,8 +508,16 @@ pub fn Appearance() -> Element {
     };
     let how = if cfg!(target_os = "ios") {
         "Switch Dark Mode in Control Center or Settings."
-    } else {
+    } else if cfg!(target_arch = "wasm32") {
+        "Switch the system's dark mode; the browser follows it."
+    } else if cfg!(target_os = "android") {
         "Switch the phone's dark theme from quick settings."
+    } else if cfg!(windows) {
+        "Switch dark mode in Settings > Personalization > Colors."
+    } else if cfg!(target_os = "macos") {
+        "Switch Dark Mode in System Settings > Appearance."
+    } else {
+        "Switch the desktop's dark style in its settings."
     };
 
     rsx! {

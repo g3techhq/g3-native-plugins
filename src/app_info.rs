@@ -108,11 +108,6 @@ pub fn installed_app_info() -> Result<Option<AppInfo>, String> {
 #[cfg(all(desktop, windows))]
 mod desktop {
     use super::{AppInfo, checked};
-    use std::ffi::c_void;
-    use windows::Win32::Storage::FileSystem::{
-        GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
-    };
-    use windows::core::{HSTRING, PCWSTR};
 
     /// The executable's version resource, which `dx bundle` writes from
     /// `bundle.version` (or the crate's) and `bundle.file_version`.
@@ -126,24 +121,12 @@ mod desktop {
             .file_stem()
             .map(|stem| stem.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let path = HSTRING::from(exe.as_os_str());
-        let size = unsafe { GetFileVersionInfoSizeW(&path, None) };
-        if size == 0 {
-            return Ok(None);
-        }
-        let mut block = vec![0u8; size as usize];
-        unsafe { GetFileVersionInfoW(&path, None, size, block.as_mut_ptr().cast()) }
-            .map_err(|error| format!("Could not read the version resource: {error}"))?;
-        let Some([language, code_page]) = translation(&block) else {
+        let Some(strings) = crate::windows_version::VersionStrings::of(exe) else {
             return Ok(None);
         };
-        let field = |name: &str| {
-            string(
-                &block,
-                &format!("\\StringFileInfo\\{language:04x}{code_page:04x}\\{name}"),
-            )
-        };
-        let (Some(version), Some(build)) = (field("ProductVersion"), field("FileVersion")) else {
+        let (Some(version), Some(build)) =
+            (strings.get("ProductVersion"), strings.get("FileVersion"))
+        else {
             return Ok(None);
         };
         checked(AppInfo {
@@ -152,36 +135,6 @@ mod desktop {
             build,
         })
         .map(Some)
-    }
-
-    fn query(block: &[u8], path: &str) -> Option<(*const c_void, u32)> {
-        let path = HSTRING::from(path);
-        let mut value: *mut c_void = std::ptr::null_mut();
-        let mut length = 0u32;
-        let found = unsafe {
-            VerQueryValueW(
-                block.as_ptr().cast(),
-                PCWSTR(path.as_ptr()),
-                &mut value,
-                &mut length,
-            )
-        };
-        (found.as_bool() && !value.is_null() && length > 0).then_some((value.cast_const(), length))
-    }
-
-    /// The first language and code page the resource has strings for.
-    fn translation(block: &[u8]) -> Option<[u16; 2]> {
-        let (value, length) = query(block, "\\VarFileInfo\\Translation")?;
-        (length >= 4).then(|| unsafe { std::ptr::read_unaligned(value.cast::<[u16; 2]>()) })
-    }
-
-    fn string(block: &[u8], path: &str) -> Option<String> {
-        let (value, length) = query(block, path)?;
-        // `length` counts UTF-16 units, the terminating NUL among them.
-        let units = unsafe { std::slice::from_raw_parts(value.cast::<u16>(), length as usize) };
-        let text = String::from_utf16_lossy(units);
-        let text = text.trim_end_matches('\0').trim();
-        (!text.is_empty()).then(|| text.to_string())
     }
 }
 

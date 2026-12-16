@@ -17,6 +17,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   timeout when CoreLocation has no fix yet (`kCLErrorLocationUnknown`), as
   just after location is switched on, instead of failing at once.
 
+### Changed
+
+- The README has Windows and web demo videos beside the Android and iOS ones.
+
 ## [0.6.0] - 2026-12-15
 
 Plugins aim to run everywhere from one call site, with no `cfg` in the app.

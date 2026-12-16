@@ -42,7 +42,11 @@ fn main() {
     // Before launch, where they belong: a notification tap that starts the
     // app is delivered during launch, and on iOS a cold-start link only
     // reaches a scene that connects after `prepare` has run.
-    let _ = DeepLinks::new().prepare();
+    let deep_links = DeepLinks::new();
+    // Windows and Linux learn the scheme at run time (the per-user registry,
+    // a `.desktop` entry); elsewhere the build declares it and this is inert.
+    let _ = deep_links.register_schemes(&["g3testbed"]);
+    let _ = deep_links.prepare();
     let _ = Notifications::new().prepare();
     let push = PushNotifications::new();
     // The public half of a throwaway VAPID key whose private half was never
@@ -62,6 +66,25 @@ fn main() {
     } else {
         App
     };
+    // On desktop, a phone-shaped window, so the demo screens read as they do
+    // on a phone.
+    #[cfg(feature = "desktop")]
+    {
+        use dioxus::desktop::{Config, LogicalSize, WindowBuilder};
+        dioxus::LaunchBuilder::desktop()
+            .with_cfg(
+                Config::new().with_menu(None).with_window(
+                    WindowBuilder::new()
+                        .with_title("g3-plugins-testbed")
+                        .with_inner_size(LogicalSize::new(430.0, 900.0))
+                        // The demo screens are recorded from the screen:
+                        // nothing else may cover them.
+                        .with_always_on_top(cfg!(feature = "demo")),
+                ),
+            )
+            .launch(app);
+    }
+    #[cfg(not(feature = "desktop"))]
     dioxus::launch(app);
 }
 

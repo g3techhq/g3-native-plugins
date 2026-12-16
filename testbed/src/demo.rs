@@ -168,8 +168,12 @@ pub const PLATFORM: &str = if cfg!(target_os = "ios") {
     "Android"
 } else if cfg!(target_arch = "wasm32") {
     "Web"
+} else if cfg!(windows) {
+    "Windows"
+} else if cfg!(target_os = "macos") {
+    "macOS"
 } else {
-    "Desktop"
+    "Linux"
 };
 
 #[component]

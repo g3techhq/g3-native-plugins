@@ -72,6 +72,9 @@ mod web;
 #[cfg(feature = "app-info")]
 mod app_info;
 
+#[cfg(all(windows, feature = "app-info"))]
+mod windows_version;
+
 #[cfg(feature = "app-info")]
 pub use app_info::{AppInfo, installed_app_info};
 
