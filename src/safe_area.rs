@@ -11,10 +11,10 @@
 //! correctly, so there this is inert and the variables stay unset: read them
 //! as `var(--g3-safe-area-top, env(safe-area-inset-top))`.
 //!
-//! Call [`SafeArea::start`] once the page has rendered, from an effect. In a
-//! Dioxus app `NativePluginsProvider` does that
-//! for you, so enabling the feature needs no code. A hosted page forwards both calls
-//! to its host, whose WebView is the one with the insets.
+//! Call [`SafeArea::start`] once the page has rendered, from an effect in the
+//! root component: `use_effect(|| { let _ = SafeArea::new().start(); })`. A
+//! hosted page forwards both calls to its host, whose WebView is the one with
+//! the insets.
 
 /// Declared for its side effect: this is what tells `dx` to build and bundle
 /// the Kotlin module. Android calls go through [`crate::android_bridge`].
