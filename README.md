@@ -221,7 +221,7 @@ Enable only the plugins your app uses:
 ```toml
 [dependencies]
 dioxus = "=0.8.0-alpha.4"
-g3-native-plugins = { version = "0.6", features = ["clipboard", "auth", "external-url"] }
+g3-native-plugins = { version = "0.7", features = ["clipboard", "auth", "external-url"] }
 ```
 
 0.5 and later build against Dioxus `=0.8.0-alpha.4`; the 0.4 releases are for
@@ -1524,7 +1524,7 @@ for an app without it.
 ```toml
 # A sideloaded Android build: add `updater-install`, which lets it install
 # the APK. A Play build leaves it off and never declares that permission.
-g3-native-plugins = { version = "0.6", features = ["updater", "updater-install"] }
+g3-native-plugins = { version = "0.7", features = ["updater", "updater-install"] }
 ```
 
 ```rust,ignore

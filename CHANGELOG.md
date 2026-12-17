@@ -4,7 +4,7 @@ All notable changes to `g3-native-plugins` are documented here. The format follo
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.7.0] - 2026-12-17
 
 Each plugin is now just its handle (`Geolocation::new()`,
 `SystemAppearance.dark()`): nothing to install, no context to read. No plugin
