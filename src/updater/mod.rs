@@ -227,8 +227,8 @@ mod shared {
         pub busy: bool,
     }
 
-    /// Process-wide, so every [`Updater`](super::Updater) handle (the one in
-    /// the provider, one an app made itself) sees the same check.
+    /// Process-wide, so every [`Updater`](super::Updater) handle (wherever it
+    /// was made) sees the same check.
     static SHARED: Mutex<Option<Shared>> = Mutex::new(None);
 
     /// Every read and write of the state goes through here, so a change is
@@ -279,9 +279,7 @@ mod shared {
 /// way to [`UpdaterState::Ready`], and a UI wants each of them.
 ///
 /// Every handle shares one process-wide state, so `Updater::new()` anywhere
-/// and the `updater` field of [`NativePlugins`](crate::NativePlugins) are the
-/// same updater. On Windows and Linux, which have no `NativePlugins`, use
-/// `Updater::new()`.
+/// is the same updater.
 ///
 /// Nothing is installed that the configured key did not sign: the signature
 /// is checked over the downloaded file, before any installer sees it. Each
@@ -333,7 +331,9 @@ impl Updater {
     target_os = "linux"
 ))]
 impl Updater {
-    /// A handle on the process-wide updater.
+    /// A handle on the process-wide plugin, which is made on first use. Make
+    /// one wherever it is needed (a component, a handler, `main`, a `#[host]`
+    /// function): every handle reaches the same plugin.
     pub const fn new() -> Self {
         Self
     }

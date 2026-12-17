@@ -10,12 +10,12 @@ mod camera_microphone;
 mod clipboard;
 mod deep_links;
 mod geolocation;
+mod handles;
 mod hosted;
 mod in_app_purchases;
 mod ios;
 mod media;
 mod notifications;
-mod provider;
 mod storage;
 mod updater;
 
@@ -61,7 +61,7 @@ fn production_source(source: &str) -> &str {
 /// The classes named in a module's Rust source, which the bridge resolves
 /// through `loadClass` at run time.
 fn jni_classes(source: &str) -> Vec<String> {
-    const PREFIX: &str = "dev.dioxus.g3_native_plugins.";
+    const PREFIX: &str = "net.g3tech.native_plugins.";
     let mut found: Vec<String> = Vec::new();
     for (index, _) in source.match_indices(PREFIX) {
         let tail = &source[index..];

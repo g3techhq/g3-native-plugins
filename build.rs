@@ -45,7 +45,7 @@ fn main() {
 
     // `desktop` is every native target that is not a phone: macOS, Windows,
     // Linux and the BSDs. One name keeps the plugins' cfgs from listing them
-    // all, and from forgetting one, which left Windows with no `NativePlugins`.
+    // all, and from forgetting one, which once left Windows with no plugins.
     println!("cargo::rustc-check-cfg=cfg(desktop)");
     let os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();

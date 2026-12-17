@@ -6,7 +6,7 @@ plugins {
 }
 
 android {
-    namespace = "dev.dioxus.g3_native_plugins.notifications_foreground"
+    namespace = "net.g3tech.native_plugins.notifications_foreground"
     compileSdk = 35
 
     defaultConfig {

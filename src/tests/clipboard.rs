@@ -20,11 +20,8 @@ fn ios_clipboard_plugin_supports_copy_and_scene_safe_share() {
 fn desktop_clipboard_copies_for_real_and_shares_on_windows() {
     let rust = production_source(CLIPBOARD);
     let build = include_str!("../../build.rs");
-    // Every desktop, not only macOS: Windows had no NativePlugins at all.
+    // Every desktop, not only macOS: Windows once had no plugins at all.
     assert!(build.contains("cargo::rustc-cfg=desktop"));
-    assert!(production_source(include_str!("../lib.rs")).contains(
-        "target_os = \"android\",\n    target_os = \"ios\",\n    desktop\n))]\n#[derive(Clone, Copy)]",
-    ));
     // A copy that reports success must have copied.
     assert!(rust.contains("arboard::Clipboard::new()"));
     assert!(rust.contains(".set_text(text)"));

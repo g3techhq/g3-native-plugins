@@ -18,13 +18,13 @@
             android:name="dev.dioxus.main.MainActivity"
             android:launchMode="singleTask" />
         <receiver
-            android:name="dev.dioxus.g3_native_plugins.notifications.AlarmReceiver"
+            android:name="net.g3tech.native_plugins.notifications.AlarmReceiver"
             android:exported="false" />
         <receiver
-            android:name="dev.dioxus.g3_native_plugins.notifications.ActionReceiver"
+            android:name="net.g3tech.native_plugins.notifications.ActionReceiver"
             android:exported="false" />
         <receiver
-            android:name="dev.dioxus.g3_native_plugins.notifications.BootReceiver"
+            android:name="net.g3tech.native_plugins.notifications.BootReceiver"
             android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />

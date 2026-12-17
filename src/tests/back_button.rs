@@ -9,7 +9,7 @@ fn back_button_interception_is_opt_in() {
     assert!(source.contains("#[derive(Debug, Clone, Copy, Default)]\npub struct BackButton;"));
     assert!(source.contains("crate::native::Shared<BackButtonHandle>"));
     let kotlin = include_str!(
-        "../android/back_button/src/main/kotlin/dev/dioxus/g3_native_plugins/back_button/BackButtonPlugin.kt",
+        "../android/back_button/src/main/kotlin/net/g3tech/native_plugins/back_button/BackButtonPlugin.kt",
     );
     assert!(kotlin.contains("g3nativeback"));
     assert!(kotlin.contains("cancelable: true"));

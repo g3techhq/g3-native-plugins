@@ -8,8 +8,9 @@ use crate::report::Reporter;
 use crate::status::{Check, Status};
 use dioxus::prelude::*;
 use g3_native_plugins::{
-    Action as NotificationAction, ActionType, NativePlugins, Notification, Notifications,
-    PositionOptions, Product, Schedule,
+    Action as NotificationAction, ActionType, Auth, BackButton, CameraMicrophone, Clipboard,
+    ExternalUrl, Geolocation, InAppPurchases, KeyValueStore, Media, Notification, Notifications,
+    PositionOptions, Product, PushNotifications, Schedule, SystemAppearance, Updater,
 };
 
 /// A titled card with a one-line explanation of what the plugin is for.
@@ -58,7 +59,6 @@ pub fn describe_owned<'a>(product_ids: impl Iterator<Item = &'a str>) -> String 
 
 #[component]
 pub fn StorageCard() -> Element {
-    let plugins = use_context::<NativePlugins>();
     let reporter = use_context::<Reporter>();
 
     rsx! {
@@ -69,7 +69,7 @@ pub fn StorageCard() -> Element {
             Check { area: "storage.clear", label: "Clear" }
             div { class: "row",
                 Action { label: "Write and read", onclick: move |_| {
-                    let storage = plugins.storage;
+                    let storage = KeyValueStore::new();
                     let result = (|| -> Result<String, String> {
                         storage.set("manual", "hello from the test bed")?;
                         Ok(format!("{:?}", storage.get("manual")?))
@@ -77,11 +77,11 @@ pub fn StorageCard() -> Element {
                     reporter.result("storage.manual", result);
                 } }
                 Action { label: "List keys", onclick: move |_| {
-                    let result = plugins.storage.keys();
+                    let result = KeyValueStore::new().keys();
                     reporter.result("storage.keys", result);
                 } }
                 Action { label: "Clear", onclick: move |_| {
-                    let result = plugins.storage.clear();
+                    let result = KeyValueStore::new().clear();
                     reporter.result("storage.clear", result);
                 } }
             }
@@ -91,7 +91,6 @@ pub fn StorageCard() -> Element {
 
 #[component]
 pub fn BackButtonCard() -> Element {
-    let plugins = use_context::<NativePlugins>();
     let reporter = use_context::<Reporter>();
 
     rsx! {
@@ -101,12 +100,12 @@ pub fn BackButtonCard() -> Element {
             Check { area: "back-button.event", label: "Back reached the page" }
             div { class: "row",
                 Action { label: "Intercept on", onclick: move |_| {
-                    let result = plugins.back_button.set_intercepting(true)
+                    let result = BackButton::new().set_intercepting(true)
                         .map(|_| "on: back now stays in the app");
                     reporter.result("back-button.intercept", result);
                 } }
                 Action { label: "Intercept off", onclick: move |_| {
-                    let result = plugins.back_button.set_intercepting(false)
+                    let result = BackButton::new().set_intercepting(false)
                         .map(|_| "off: back now leaves the app");
                     reporter.result("back-button.intercept", result);
                 } }
@@ -131,7 +130,6 @@ pub fn DeepLinksCard() -> Element {
 
 #[component]
 pub fn GeolocationCard() -> Element {
-    let plugins = use_context::<NativePlugins>();
     let reporter = use_context::<Reporter>();
 
     rsx! {
@@ -140,7 +138,7 @@ pub fn GeolocationCard() -> Element {
             Check { area: "geolocation.position", label: "Position" }
             div { class: "row",
                 Action { label: "Request permission", onclick: move |_| {
-                    let geolocation = plugins.geolocation;
+                    let geolocation = Geolocation::new();
                     reporter.waiting("geolocation.request", "prompt shown");
                     spawn(async move {
                         let result = geolocation.request_permissions().await;
@@ -148,11 +146,11 @@ pub fn GeolocationCard() -> Element {
                     });
                 } }
                 Action { label: "Check permission", onclick: move |_| {
-                    let result = plugins.geolocation.check_permissions();
+                    let result = Geolocation::new().check_permissions();
                     reporter.result("geolocation.permissions", result);
                 } }
                 Action { label: "Get position", onclick: move |_| {
-                    let geolocation = plugins.geolocation;
+                    let geolocation = Geolocation::new();
                     reporter.waiting("geolocation.position", "looking for a fix");
                     spawn(async move {
                         match geolocation.current_position(PositionOptions::default()).await {
@@ -233,7 +231,6 @@ const STOP_PREVIEW: &str = r#"
 
 #[component]
 pub fn CaptureCard() -> Element {
-    let plugins = use_context::<NativePlugins>();
     let reporter = use_context::<Reporter>();
     // The video element stays in the DOM whether or not it is showing, so the
     // script above can always find it; only its visibility changes.
@@ -250,11 +247,11 @@ pub fn CaptureCard() -> Element {
 
             div { class: "row",
                 Action { label: "Check", onclick: move |_| {
-                    let result = plugins.camera_microphone.check_permissions();
+                    let result = CameraMicrophone::new().check_permissions();
                     reporter.result("camera-microphone.permissions", result);
                 } }
                 Action { label: "Request camera", onclick: move |_| {
-                    let camera_microphone = plugins.camera_microphone;
+                    let camera_microphone = CameraMicrophone::new();
                     reporter.waiting("camera-microphone.request", "prompt shown");
                     spawn(async move {
                         let result = camera_microphone.request_camera().await;
@@ -262,7 +259,7 @@ pub fn CaptureCard() -> Element {
                     });
                 } }
                 Action { label: "Request mic", onclick: move |_| {
-                    let camera_microphone = plugins.camera_microphone;
+                    let camera_microphone = CameraMicrophone::new();
                     reporter.waiting("camera-microphone.request", "prompt shown");
                     spawn(async move {
                         let result = camera_microphone.request_microphone().await;
@@ -270,7 +267,7 @@ pub fn CaptureCard() -> Element {
                     });
                 } }
                 Action { label: "Open settings", onclick: move |_| {
-                    let result = plugins.camera_microphone.open_settings()
+                    let result = CameraMicrophone::new().open_settings()
                         .map(|_| "left the app for Settings");
                     reporter.result("camera-microphone.settings", result);
                 } }
@@ -304,7 +301,6 @@ pub fn CaptureCard() -> Element {
 
 #[component]
 pub fn ClipboardCard() -> Element {
-    let plugins = use_context::<NativePlugins>();
     let reporter = use_context::<Reporter>();
 
     rsx! {
@@ -313,7 +309,7 @@ pub fn ClipboardCard() -> Element {
             Check { area: "clipboard.share", label: "Share sheet" }
             div { class: "row",
                 Action { label: "Copy text", onclick: move |_| {
-                    let clipboard = plugins.clipboard;
+                    let clipboard = Clipboard::new();
                     spawn(async move {
                         let result = clipboard
                             .copy_to_clipboard("g3-testbed-clipboard".to_string())
@@ -323,7 +319,7 @@ pub fn ClipboardCard() -> Element {
                     });
                 } }
                 Action { label: "Share sheet", onclick: move |_| {
-                    let clipboard = plugins.clipboard;
+                    let clipboard = Clipboard::new();
                     spawn(async move {
                         let result = clipboard
                             .share("g3-testbed-share".to_string())
@@ -339,7 +335,6 @@ pub fn ClipboardCard() -> Element {
 
 #[component]
 pub fn MediaCard() -> Element {
-    let plugins = use_context::<NativePlugins>();
     let reporter = use_context::<Reporter>();
 
     rsx! {
@@ -349,24 +344,24 @@ pub fn MediaCard() -> Element {
             Check { area: "media.orientation", label: "Orientation" }
             div { class: "row",
                 Action { label: "Playback on", onclick: move |_| {
-                    let result = plugins.media
+                    let result = Media::new()
                         .set_playback_active(true, "Testbed track")
                         .map(|_| "service started, check the notification");
                     reporter.result("media.playback", result);
                 } }
                 Action { label: "Playback off", onclick: move |_| {
-                    let result = plugins.media
+                    let result = Media::new()
                         .set_playback_active(false, "")
                         .map(|_| "service stopped");
                     reporter.result("media.playback", result);
                 } }
                 Action { label: "Landscape", onclick: move |_| {
-                    let result = plugins.media.set_orientation("landscape")
+                    let result = Media::new().set_orientation("landscape")
                         .map(|_| "locked to landscape");
                     reporter.result("media.orientation", result);
                 } }
                 Action { label: "Unlock", onclick: move |_| {
-                    let result = plugins.media.set_orientation("unspecified")
+                    let result = Media::new().set_orientation("unspecified")
                         .map(|_| "orientation unlocked");
                     reporter.result("media.orientation", result);
                 } }
@@ -377,7 +372,6 @@ pub fn MediaCard() -> Element {
 
 #[component]
 pub fn ExternalUrlCard() -> Element {
-    let plugins = use_context::<NativePlugins>();
     let reporter = use_context::<Reporter>();
 
     rsx! {
@@ -385,7 +379,7 @@ pub fn ExternalUrlCard() -> Element {
             Check { area: "external-url", label: "Open in browser" }
             div { class: "row",
                 Action { label: "Open example.com", onclick: move |_| {
-                    let result = plugins.external_url.open("https://example.com")
+                    let result = ExternalUrl::new().open("https://example.com")
                         .map(|_| "browser opened; come back with the back gesture");
                     reporter.result("external-url", result);
                 } }
@@ -414,7 +408,6 @@ pub fn AppInfoCard() -> Element {
 
 #[component]
 pub fn AppearanceCard() -> Element {
-    let plugins = use_context::<NativePlugins>();
     let reporter = use_context::<Reporter>();
 
     rsx! {
@@ -422,7 +415,7 @@ pub fn AppearanceCard() -> Element {
             Check { area: "appearance.dark", label: "dark()" }
             Check { area: "appearance.changed", label: "dark_changed(): switch the system theme" }
             Action { label: "Ask dark()", onclick: move |_| {
-                reporter.result("appearance.dark", Ok(plugins.appearance.dark()));
+                reporter.result("appearance.dark", Ok(SystemAppearance::new().dark()));
             } }
         }
     }
@@ -430,7 +423,6 @@ pub fn AppearanceCard() -> Element {
 
 #[component]
 pub fn PurchasesCard() -> Element {
-    let plugins = use_context::<NativePlugins>();
     let reporter = use_context::<Reporter>();
 
     rsx! {
@@ -440,7 +432,7 @@ pub fn PurchasesCard() -> Element {
             Check { area: "in-app-purchases.entitlements", label: "Owned" }
             div { class: "row",
                 Action { label: "Load products", onclick: move |_| {
-                    let in_app_purchases = plugins.in_app_purchases;
+                    let in_app_purchases = InAppPurchases::new();
                     reporter.waiting("in-app-purchases.products", "asking the store");
                     spawn(async move {
                         let products = in_app_purchases
@@ -450,7 +442,7 @@ pub fn PurchasesCard() -> Element {
                     });
                 } }
                 Action { label: "Restore", onclick: move |_| {
-                    let in_app_purchases = plugins.in_app_purchases;
+                    let in_app_purchases = InAppPurchases::new();
                     reporter.waiting("in-app-purchases.entitlements", "re-reading the store");
                     spawn(async move {
                         let owned = in_app_purchases.restore().await.map(|owned| {
@@ -460,7 +452,7 @@ pub fn PurchasesCard() -> Element {
                     });
                 } }
                 Action { label: "Buy subscription", onclick: move |_| {
-                    let in_app_purchases = plugins.in_app_purchases;
+                    let in_app_purchases = InAppPurchases::new();
                     reporter.waiting("in-app-purchases.entitlements", "checkout");
                     spawn(async move {
                         let owned = in_app_purchases
@@ -498,7 +490,6 @@ const GOOGLE_SERVER_CLIENT_ID: &str =
 
 #[component]
 pub fn AuthCard() -> Element {
-    let plugins = use_context::<NativePlugins>();
     let reporter = use_context::<Reporter>();
 
     rsx! {
@@ -506,7 +497,7 @@ pub fn AuthCard() -> Element {
             Check { area: "auth", label: "Sign-in" }
             div { class: "row",
                 Action { label: "Start sign-in", onclick: move |_| {
-                    let auth = plugins.auth;
+                    let auth = Auth::new();
                     reporter.waiting("auth", "native account UI opened");
                     spawn(async move {
                         #[cfg(target_os = "android")]
@@ -542,7 +533,6 @@ pub fn AuthCard() -> Element {
 
 #[component]
 pub fn NotificationsCard() -> Element {
-    let plugins = use_context::<NativePlugins>();
     let reporter = use_context::<Reporter>();
 
     rsx! {
@@ -552,7 +542,7 @@ pub fn NotificationsCard() -> Element {
             Check { area: "notifications.event", label: "Tap or delivery came back" }
             div { class: "row",
                 Action { label: "Request permission", onclick: move |_| {
-                    let notifications = plugins.notifications;
+                    let notifications = Notifications::new();
                     reporter.waiting("notifications.permissions", "prompt raised");
                     spawn(async move {
                         let result = notifications.request_permissions().await;
@@ -560,14 +550,14 @@ pub fn NotificationsCard() -> Element {
                     });
                 } }
                 Action { label: "Check permission", onclick: move |_| {
-                    let notifications = plugins.notifications;
+                    let notifications = Notifications::new();
                     spawn(async move {
                         let result = notifications.check_permissions().await;
                         reporter.result("notifications.permissions", result);
                     });
                 } }
                 Action { label: "Show now", onclick: move |_| {
-                    let notifications = plugins.notifications;
+                    let notifications = Notifications::new();
                     spawn(async move {
                         let result = notifications
                             .show(&Notification::new(1, "Test bed").body("Shown immediately"))
@@ -577,7 +567,7 @@ pub fn NotificationsCard() -> Element {
                     });
                 } }
                 Action { label: "In 10 seconds, with buttons", onclick: move |_| {
-                    let notifications = plugins.notifications;
+                    let notifications = Notifications::new();
                     spawn(async move {
                         let result = schedule_with_buttons(notifications).await;
                         reporter.result("notifications.show", result);
@@ -628,7 +618,6 @@ async fn schedule_with_buttons(notifications: Notifications) -> Result<&'static 
 
 #[component]
 pub fn PushCard() -> Element {
-    let plugins = use_context::<NativePlugins>();
     let reporter = use_context::<Reporter>();
 
     rsx! {
@@ -637,7 +626,7 @@ pub fn PushCard() -> Element {
             Check { area: "push.event", label: "Push received or opened" }
             div { class: "row",
                 Action { label: "Register", onclick: move |_| {
-                    let push_notifications = plugins.push_notifications;
+                    let push_notifications = PushNotifications::new();
                     reporter.waiting("push.token", "registering");
                     spawn(async move {
                         // No Firebase project behind the test bed, so Android
@@ -660,7 +649,6 @@ pub fn PushCard() -> Element {
 
 #[component]
 pub fn UpdaterCard() -> Element {
-    let plugins = use_context::<NativePlugins>();
     let reporter = use_context::<Reporter>();
 
     rsx! {
@@ -669,17 +657,17 @@ pub fn UpdaterCard() -> Element {
             Check { area: "updater.check", label: "Update check" }
             div { class: "row",
                 Action { label: "Check", onclick: move |_| {
-                    let result = plugins.updater.start_check()
+                    let result = Updater::new().start_check()
                         .map(|_| "checking");
                     reporter.result("updater.check", result);
                 } }
                 Action { label: "Download", onclick: move |_| {
-                    let result = plugins.updater.start_download()
+                    let result = Updater::new().start_download()
                         .map(|_| "downloading");
                     reporter.result("updater.check", result);
                 } }
                 Action { label: "Install", onclick: move |_| {
-                    let result = plugins.updater.install()
+                    let result = Updater::new().install()
                         .map(|_| "installing");
                     reporter.result("updater.check", result);
                 } }

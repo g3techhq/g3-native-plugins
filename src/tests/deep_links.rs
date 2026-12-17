@@ -4,7 +4,7 @@ use super::{DEEP_LINKS, production_source};
 fn deep_links_are_collected_from_both_launch_paths() {
     let source = production_source(DEEP_LINKS);
     let kotlin = include_str!(
-        "../android/deep_links/src/main/kotlin/dev/dioxus/g3_native_plugins/deep_links/DeepLinksPlugin.kt",
+        "../android/deep_links/src/main/kotlin/net/g3tech/native_plugins/deep_links/DeepLinksPlugin.kt",
     );
     let swift = include_str!("../ios/Sources/DeepLinksPlugin.swift");
     assert!(source.contains("pub fn takeLinkFromRust(this: &DeepLinksPlugin) -> Option<String>;"),);
@@ -46,7 +46,7 @@ fn deep_links_are_collected_from_both_launch_paths() {
 fn deep_links_await_the_next_link_rather_than_polling() {
     let source = production_source(DEEP_LINKS);
     let kotlin = include_str!(
-        "../android/deep_links/src/main/kotlin/dev/dioxus/g3_native_plugins/deep_links/DeepLinksPlugin.kt",
+        "../android/deep_links/src/main/kotlin/net/g3tech/native_plugins/deep_links/DeepLinksPlugin.kt",
     );
     let swift = include_str!("../ios/Sources/DeepLinksPlugin.swift");
     assert!(source.contains("pub struct DeepLinks;"));

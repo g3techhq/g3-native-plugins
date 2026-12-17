@@ -12,7 +12,7 @@ unsafe extern "Kotlin" {
 
 #[cfg(target_os = "android")]
 const IN_APP_PURCHASES_CLASS: &str =
-    "dev.dioxus.g3_native_plugins.in_app_purchases.InAppPurchasesPlugin";
+    "net.g3tech.native_plugins.in_app_purchases.InAppPurchasesPlugin";
 
 #[cfg(target_os = "android")]
 type InAppPurchasesHandle = crate::android_bridge::AndroidPlugin;
@@ -237,7 +237,7 @@ pub enum PurchaseState {
 /// answer is stored, and the future wakes then (`docs/callbacks.md`).
 ///
 /// ```rust,ignore
-/// let store = use_context::<NativePlugins>().in_app_purchases;
+/// let store = InAppPurchases::new();
 ///
 /// // Once, at startup: connects the store and starts the transaction listener.
 /// store.prepare()?;
@@ -326,7 +326,9 @@ fn new_request() -> String {
 const UNAVAILABLE: &str = "In-app purchases are not available here";
 
 impl InAppPurchases {
-    /// A handle on the process-wide plugin, which is made on first use.
+    /// A handle on the process-wide plugin, which is made on first use. Make
+    /// one wherever it is needed (a component, a handler, `main`, a `#[host]`
+    /// function): every handle reaches the same plugin.
     pub const fn new() -> Self {
         Self
     }

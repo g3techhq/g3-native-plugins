@@ -27,7 +27,7 @@ public class StoragePlugin: NSObject {
     /// Scoping every item to the bundle id keeps this app's values separate
     /// from anything else in the keychain access group.
     private static var service: String {
-        Bundle.main.bundleIdentifier ?? "dev.dioxus.g3_native_plugins.storage"
+        Bundle.main.bundleIdentifier ?? "net.g3tech.native_plugins.storage"
     }
 
     private static func query(for key: String) -> [String: Any] {

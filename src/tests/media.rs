@@ -54,10 +54,10 @@ fn ios_media_plugin_owns_background_audio_and_lock_screen_controls() {
 fn android_media_plugin_owns_mobile_playback_capabilities() {
     let rust = include_str!("../media.rs");
     let kotlin = include_str!(
-        "../android/media/src/main/kotlin/dev/dioxus/g3_native_plugins/media/MediaPlugin.kt",
+        "../android/media/src/main/kotlin/net/g3tech/native_plugins/media/MediaPlugin.kt",
     );
     let service = include_str!(
-        "../android/media/src/main/kotlin/dev/dioxus/g3_native_plugins/media/PlaybackService.kt",
+        "../android/media/src/main/kotlin/net/g3tech/native_plugins/media/PlaybackService.kt",
     );
     let manifest = include_str!("../android/media/src/main/AndroidManifest.xml");
     assert!(rust.contains("crate::android_bridge::AndroidPlugin"));
@@ -119,4 +119,33 @@ fn android_media_plugin_owns_mobile_playback_capabilities() {
     assert!(service.contains("startForeground"));
     assert!(manifest.contains("android:supportsPictureInPicture=\"true\""));
     assert!(manifest.contains("foregroundServiceType=\"mediaPlayback\""));
+}
+
+/// Desktop reaches its page through the app's runner, Dioxus or not.
+#[cfg(all(desktop, feature = "media"))]
+#[test]
+fn desktop_media_runs_its_script_through_the_page_runner() {
+    use std::sync::{Arc, Mutex};
+
+    let media = crate::Media::new();
+    let scripts = Arc::new(Mutex::new(Vec::<String>::new()));
+    let seen = Arc::clone(&scripts);
+    media.set_page_runner(move |script| {
+        seen.lock().expect("not poisoned").push(script.to_string());
+        Ok(())
+    });
+
+    media.prepare().expect("the runner answers Ok");
+    media
+        .set_playback_active(true, "Episode 4")
+        .expect("the runner answers Ok");
+
+    let scripts = scripts.lock().expect("not poisoned");
+    assert_eq!(scripts.len(), 2);
+    assert!(scripts[0].contains("window.__g3media"));
+    assert!(scripts[0].ends_with(r#"["prepare"]({});"#));
+    assert!(scripts[1].contains("Episode 4"));
+
+    media.set_page_runner(|_| Err("the page is gone".to_string()));
+    assert_eq!(media.prepare(), Err("the page is gone".to_string()));
 }

@@ -9,7 +9,7 @@ unsafe extern "Kotlin" {
 }
 
 #[cfg(target_os = "android")]
-const AUTH_CLASS: &str = "dev.dioxus.g3_native_plugins.auth.AuthPlugin";
+const AUTH_CLASS: &str = "net.g3tech.native_plugins.auth.AuthPlugin";
 
 #[cfg(target_os = "android")]
 type AuthHandle = crate::android_bridge::AndroidPlugin;
@@ -92,7 +92,7 @@ fn is_oauth_client_id(client_id: &str) -> bool {
 ///   flow does not exist on this platform.
 ///
 /// ```rust,ignore
-/// let auth = use_context::<NativePlugins>().auth;
+/// let auth = Auth::new();
 /// spawn(async move {
 ///     match auth.sign_in_with_google(GOOGLE_CLIENT_ID).await {
 ///         Ok(Some(id_token)) => { /* send it to the server */ }
@@ -146,9 +146,9 @@ fn plugin() -> Result<&'static AuthHandle, String> {
     target_arch = "wasm32"
 ))]
 impl Auth {
-    /// A handle on the process-wide plugin, which is made on first use. Public
-    /// so code outside a component (a `#[host]` function in a hosted app) can
-    /// hold one; in components, use [`crate::NativePlugins`].
+    /// A handle on the process-wide plugin, which is made on first use. Make
+    /// one wherever it is needed (a component, a handler, `main`, a `#[host]`
+    /// function): every handle reaches the same plugin.
     pub const fn new() -> Self {
         Self
     }

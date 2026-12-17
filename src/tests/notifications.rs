@@ -4,16 +4,16 @@ use super::{NOTIFICATIONS, production_source};
 fn notifications_survive_reboots_without_claiming_exact_alarms() {
     let source = production_source(NOTIFICATIONS);
     let plugin = include_str!(
-        "../android/notifications/src/main/kotlin/dev/dioxus/g3_native_plugins/notifications/NotificationsPlugin.kt",
+        "../android/notifications/src/main/kotlin/net/g3tech/native_plugins/notifications/NotificationsPlugin.kt",
     );
     let store = include_str!(
-        "../android/notifications/src/main/kotlin/dev/dioxus/g3_native_plugins/notifications/Store.kt",
+        "../android/notifications/src/main/kotlin/net/g3tech/native_plugins/notifications/Store.kt",
     );
     let poster = include_str!(
-        "../android/notifications/src/main/kotlin/dev/dioxus/g3_native_plugins/notifications/NotificationPoster.kt",
+        "../android/notifications/src/main/kotlin/net/g3tech/native_plugins/notifications/NotificationPoster.kt",
     );
     let receivers = include_str!(
-        "../android/notifications/src/main/kotlin/dev/dioxus/g3_native_plugins/notifications/Receivers.kt",
+        "../android/notifications/src/main/kotlin/net/g3tech/native_plugins/notifications/Receivers.kt",
     );
     let manifest = include_str!("../android/notifications/src/main/AndroidManifest.xml");
     let gradle = include_str!("../android/notifications/build.gradle.kts");
@@ -90,16 +90,16 @@ fn foreground_service_is_declared_only_by_its_feature() {
     let source = production_source(NOTIFICATIONS);
     let cargo = include_str!("../../Cargo.toml");
     let plugin = include_str!(
-        "../android/notifications/src/main/kotlin/dev/dioxus/g3_native_plugins/notifications/NotificationsPlugin.kt",
+        "../android/notifications/src/main/kotlin/net/g3tech/native_plugins/notifications/NotificationsPlugin.kt",
     );
     let service = include_str!(
-        "../android/notifications/src/main/kotlin/dev/dioxus/g3_native_plugins/notifications/OngoingService.kt",
+        "../android/notifications/src/main/kotlin/net/g3tech/native_plugins/notifications/OngoingService.kt",
     );
     let poster = include_str!(
-        "../android/notifications/src/main/kotlin/dev/dioxus/g3_native_plugins/notifications/NotificationPoster.kt",
+        "../android/notifications/src/main/kotlin/net/g3tech/native_plugins/notifications/NotificationPoster.kt",
     );
     let receivers = include_str!(
-        "../android/notifications/src/main/kotlin/dev/dioxus/g3_native_plugins/notifications/Receivers.kt",
+        "../android/notifications/src/main/kotlin/net/g3tech/native_plugins/notifications/Receivers.kt",
     );
     let manifest = include_str!("../android/notifications/src/main/AndroidManifest.xml");
     let foreground_manifest =
@@ -123,7 +123,7 @@ fn foreground_service_is_declared_only_by_its_feature() {
     assert!(!manifest.contains("OngoingService"));
     assert!(
         foreground_manifest
-            .contains("android:name=\"dev.dioxus.g3_native_plugins.notifications.OngoingService\"")
+            .contains("android:name=\"net.g3tech.native_plugins.notifications.OngoingService\"")
     );
     // `specialUse` by default: the only type that fits a general
     // keep-running service, and one an app can override.
@@ -149,10 +149,10 @@ fn push_keeps_firebase_out_of_local_only_apps() {
     let source = production_source(include_str!("../push_notifications.rs"));
     let manifest = include_str!("../../Cargo.toml");
     let kotlin = include_str!(
-        "../android/push_notifications/src/main/kotlin/dev/dioxus/g3_native_plugins/push_notifications/PushNotificationsPlugin.kt",
+        "../android/push_notifications/src/main/kotlin/net/g3tech/native_plugins/push_notifications/PushNotificationsPlugin.kt",
     );
     let service = include_str!(
-        "../android/push_notifications/src/main/kotlin/dev/dioxus/g3_native_plugins/push_notifications/PushMessagingService.kt",
+        "../android/push_notifications/src/main/kotlin/net/g3tech/native_plugins/push_notifications/PushMessagingService.kt",
     );
     let android_manifest =
         include_str!("../android/push_notifications/src/main/AndroidManifest.xml");

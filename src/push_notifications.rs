@@ -14,7 +14,7 @@ unsafe extern "Kotlin" {
 
 #[cfg(target_os = "android")]
 const PUSH_NOTIFICATIONS_CLASS: &str =
-    "dev.dioxus.g3_native_plugins.push_notifications.PushNotificationsPlugin";
+    "net.g3tech.native_plugins.push_notifications.PushNotificationsPlugin";
 
 #[cfg(target_os = "android")]
 type PushNotificationsHandle = crate::android_bridge::AndroidPlugin;
@@ -165,8 +165,7 @@ impl WireEvent {
 /// let _ = PushNotifications::new().prepare();
 ///
 /// // Then in a component:
-/// let plugins = use_context::<NativePlugins>();
-/// let (notifications, push) = (plugins.notifications, plugins.push_notifications);
+/// let (notifications, push) = (Notifications::new(), PushNotifications::new());
 /// spawn(async move {
 ///     let result = async {
 ///         notifications.request_permissions().await?;
@@ -309,10 +308,10 @@ fn take_event(plugin: &PushNotificationsHandle) -> Result<Option<PushEvent>, Str
 }
 
 impl PushNotifications {
-    /// A handle on the process-wide plugin, which is made on first use.
-    ///
-    /// Public so an app can [`prepare`](PushNotifications::prepare) in `main`.
-    /// Events are queued natively and shared by every handle.
+    /// A handle on the process-wide plugin, which is made on first use. Make
+    /// one wherever it is needed, `main` included, to
+    /// [`prepare`](PushNotifications::prepare) early: events are queued
+    /// natively and shared by every handle.
     pub const fn new() -> Self {
         Self
     }

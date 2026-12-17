@@ -4,10 +4,10 @@ use super::production_source;
 fn in_app_purchases_await_the_store_rather_than_polling() {
     let source = production_source(include_str!("../in_app_purchases.rs"));
     let kotlin = include_str!(
-        "../android/in_app_purchases/src/main/kotlin/dev/dioxus/g3_native_plugins/in_app_purchases/InAppPurchasesPlugin.kt",
+        "../android/in_app_purchases/src/main/kotlin/net/g3tech/native_plugins/in_app_purchases/InAppPurchasesPlugin.kt",
     );
     let catalogue = include_str!(
-        "../android/in_app_purchases/src/main/kotlin/dev/dioxus/g3_native_plugins/in_app_purchases/Catalogue.kt",
+        "../android/in_app_purchases/src/main/kotlin/net/g3tech/native_plugins/in_app_purchases/Catalogue.kt",
     );
     let swift = include_str!("../ios/Sources/InAppPurchasesPlugin.swift");
     let store = include_str!("../ios/Sources/StoreCatalogue.swift");
@@ -125,7 +125,7 @@ fn in_app_purchases_await_the_store_rather_than_polling() {
 fn purchase_account_attribution_contract_matches_each_platform() {
     let rust = production_source(include_str!("../in_app_purchases.rs"));
     let kotlin = include_str!(
-        "../android/in_app_purchases/src/main/kotlin/dev/dioxus/g3_native_plugins/in_app_purchases/InAppPurchasesPlugin.kt"
+        "../android/in_app_purchases/src/main/kotlin/net/g3tech/native_plugins/in_app_purchases/InAppPurchasesPlugin.kt"
     );
     let swift = include_str!("../ios/Sources/InAppPurchasesPlugin.swift");
     let catalogue = include_str!("../ios/Sources/StoreCatalogue.swift");

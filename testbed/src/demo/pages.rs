@@ -4,8 +4,8 @@
 use super::{Code, Inbox, Nav, Outcome, PLATFORM, Theme, now_ms};
 use dioxus::prelude::*;
 use g3_native_plugins::{
-    Action, ActionType, Channel, Importance, NativePlugins, Notification, PermissionState,
-    PositionOptions, Schedule,
+    Action, ActionType, CameraMicrophone, Channel, Clipboard, Geolocation, Importance,
+    Notification, PermissionState, PositionOptions, Schedule,
 };
 
 /// High importance, so a notification drops down as a banner over the app.
@@ -18,18 +18,15 @@ fn demo_channel(notifications: g3_native_plugins::Notifications) -> Result<(), S
     })
 }
 
-const CODE_0: &str = r#"let p = use_context::<NativePlugins>();
+const CODE_0: &str = r#"let clipboard = Clipboard::new();
 
-p.clipboard.share(text).await?;
-p.clipboard.copy_to_clipboard(text)
+clipboard.share(text).await?;
+clipboard.copy_to_clipboard(text)
     .await?;"#;
-const CODE_1: &str = r#"let p = use_context::<NativePlugins>();
-
-// The system browser, not the WebView
-p.external_url
+const CODE_1: &str = r#"// The system browser, not the WebView
+ExternalUrl::new()
     .open("https://dioxuslabs.com")?;"#;
-const CODE_2: &str = r#"let n = use_context::<NativePlugins>()
-    .notifications;
+const CODE_2: &str = r#"let n = Notifications::new();
 n.request_permissions().await?;
 n.show(&Notification::new(1, title))
     .await?;
@@ -63,8 +60,7 @@ media.enter_picture_in_picture(16, 9)?;
 
 // Title, artist and artwork come from
 // data-* on the [data-g3-media] div."#;
-const CODE_6: &str = r#"let geo = use_context::<NativePlugins>()
-    .geolocation;
+const CODE_6: &str = r#"let geo = Geolocation::new();
 geo.request_permissions().await?;
 
 let fix = geo
@@ -114,7 +110,7 @@ const SHARE_TEXT: &str = "Native share from a Dioxus app: github.com/g3techhq/g3
 
 #[component]
 pub fn Share() -> Element {
-    let clipboard = use_context::<NativePlugins>().clipboard;
+    let clipboard = Clipboard::new();
     let last: Last = use_signal(|| None);
     // Both calls can answer the same `Ok(())`, so name the one that did.
     let mut call = use_signal(|| "returned");
@@ -149,7 +145,7 @@ pub fn Share() -> Element {
 
 #[component]
 pub fn ExternalUrl() -> Element {
-    let external_url = use_context::<NativePlugins>().external_url;
+    let external_url = g3_native_plugins::ExternalUrl::new();
     let last: Last = use_signal(|| None);
 
     rsx! {
@@ -166,7 +162,7 @@ pub fn ExternalUrl() -> Element {
 
 #[component]
 pub fn Notifications() -> Element {
-    let notifications = use_context::<NativePlugins>().notifications;
+    let notifications = g3_native_plugins::Notifications::new();
     let inbox = use_context::<Inbox>();
     let last: Last = use_signal(|| None);
 
@@ -318,7 +314,7 @@ const POSTER: &str = "https://upload.wikimedia.org/wikipedia/commons/thumb/c/c5/
 
 #[component]
 pub fn Media() -> Element {
-    let media = use_context::<NativePlugins>().media;
+    let media = g3_native_plugins::Media::new();
     let last: Last = use_signal(|| None);
 
     // The plugin drives the marked <video>; the page tells it when playback
@@ -375,7 +371,7 @@ pub fn Media() -> Element {
 
 #[component]
 pub fn Location() -> Element {
-    let geolocation = use_context::<NativePlugins>().geolocation;
+    let geolocation = Geolocation::new();
     let mut last: Last = use_signal(|| None);
 
     rsx! {
@@ -439,7 +435,7 @@ const START_PREVIEW: &str = r#"
 
 #[component]
 pub fn Camera() -> Element {
-    let capture = use_context::<NativePlugins>().camera_microphone;
+    let capture = CameraMicrophone::new();
     let last: Last = use_signal(|| None);
     let mut live = use_signal(|| false);
 

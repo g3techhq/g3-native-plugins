@@ -6,7 +6,7 @@ plugins {
 }
 
 android {
-    namespace = "dev.dioxus.g3_native_plugins.external_url"
+    namespace = "net.g3tech.native_plugins.external_url"
     compileSdk = 34
 
     defaultConfig {

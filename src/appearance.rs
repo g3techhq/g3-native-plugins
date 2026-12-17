@@ -36,13 +36,13 @@ unsafe extern "Swift" {
 }
 
 #[cfg(target_os = "android")]
-const APPEARANCE_CLASS: &str = "dev.dioxus.g3_native_plugins.appearance.AppearancePlugin";
+const APPEARANCE_CLASS: &str = "net.g3tech.native_plugins.appearance.AppearancePlugin";
 
 /// Reads whether the system is set to dark mode, and colors the system-bar
 /// icons to match the page.
 ///
 /// ```rust,ignore
-/// let appearance = use_context::<NativePlugins>().appearance;
+/// let appearance = SystemAppearance::new();
 /// if let Some(dark) = appearance.dark() {
 ///     // e.g. set `color-scheme: dark` or `light` on the root element
 /// }
@@ -74,9 +74,9 @@ fn plugin() -> Result<&'static AppearancePlugin, String> {
 }
 
 impl SystemAppearance {
-    /// A handle on the process-wide plugin, which is made on first use. Public
-    /// so code outside a component (a `#[host]` function in a hosted app) can
-    /// hold one; in components, use [`crate::NativePlugins`].
+    /// A handle on the process-wide plugin, which is made on first use. Make
+    /// one wherever it is needed (a component, a handler, `main`, a `#[host]`
+    /// function): every handle reaches the same plugin.
     pub const fn new() -> Self {
         Self
     }

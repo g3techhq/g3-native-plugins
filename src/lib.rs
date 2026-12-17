@@ -1,9 +1,25 @@
-//! Dioxus wrappers around native platform capabilities: clipboard and share
+//! Native platform capabilities for apps built with `dx`: clipboard and share
 //! sheets, Apple and Google sign-in, opening external URLs, system back
 //! handling, background media playback, local and push notifications,
 //! updating the installed app, and receiving the URL a deep link opened the
 //! app with - plus helpers for the deep-link metadata files iOS and Android
 //! expect a server to host.
+//!
+//! Each plugin is a handle you make where you use it and call directly:
+//!
+//! ```rust,ignore
+//! use g3_native_plugins::{Geolocation, SystemAppearance};
+//!
+//! let dark = SystemAppearance.dark();
+//! let position = Geolocation::new().current_position(Default::default()).await;
+//! ```
+//!
+//! Handles are `Copy` and free to make: every one reaches the same
+//! process-wide native object, made on first use. They need no context, so
+//! they work from `main`, a thread or a `#[host]` function as well as a
+//! component. The plugins reach Kotlin and Swift through manganis, which is
+//! how `dx` builds them, and use no UI framework: Dioxus itself is a
+//! dependency of `hosted-host` alone, since hosted mode is Dioxus's.
 //!
 //! Every plugin sits behind a feature flag, so an app compiles in only what
 //! it uses. Platform coverage is not uniform; see the support matrix in the
@@ -12,7 +28,7 @@
 //! same call sites working on web, desktop, and mobile.
 #![allow(
     non_snake_case,
-    reason = "Dioxus components and native FFI methods keep their framework names."
+    reason = "Native FFI methods keep their Kotlin and Swift names."
 )]
 #![warn(missing_docs)]
 
@@ -231,193 +247,8 @@ cfg_if::cfg_if! {
 cfg_if::cfg_if! {
     if #[cfg(feature = "updater")] { mod updater;
 
-    // Every target. `Updater::new()` is the same process-wide updater as
-    // `NativePlugins::updater`, for code that runs before the provider.
+    // Every target. Every `Updater::new()` is the same process-wide updater.
     pub use updater::{DownloadProgress, Update, Updater, UpdaterConfig, UpdaterState}; }
-}
-use dioxus::prelude::*;
-
-#[cfg(any(
-    target_arch = "wasm32",
-    target_os = "android",
-    target_os = "ios",
-    desktop
-))]
-#[derive(Clone, Copy)]
-/// Handles for every enabled native plugin. Each is `Copy` and reads the one
-/// process-wide native object behind it, so copy a handle out and call it:
-/// `let geolocation = use_context::<NativePlugins>().geolocation;`.
-///
-/// Construct this directly with [`NativePlugins::new`] or install it in the
-/// Dioxus context with [`NativePluginsProvider`].
-pub struct NativePlugins {
-    /// The system's dark-mode setting where the web view misreports it. On
-    /// every target: it answers `None` wherever the page can tell already.
-    #[cfg(feature = "appearance")]
-    pub appearance: SystemAppearance,
-    #[cfg(all(
-        feature = "auth",
-        any(
-            target_os = "android",
-            target_os = "ios",
-            desktop,
-            target_arch = "wasm32"
-        )
-    ))]
-    /// Native Sign in with Apple and Google sign-in, on Android and iOS, and from
-    /// a hosted page through its host. Inert on desktop and in a browser.
-    pub auth: Auth,
-    /// Available on every target: the non-Android builds are inert, so callers
-    /// need no cfg of their own.
-    #[cfg(feature = "back-button")]
-    pub back_button: BackButton,
-    /// Available on every target: the web and desktop builds are inert, so
-    /// callers need no cfg of their own.
-    #[cfg(feature = "camera-microphone")]
-    pub camera_microphone: CameraMicrophone,
-    #[cfg(feature = "clipboard")]
-    /// Clipboard copying and the platform share sheet.
-    pub clipboard: Clipboard,
-    /// Available on every target: the web and desktop builds are inert, so
-    /// callers need no cfg of their own.
-    #[cfg(feature = "deep-links")]
-    pub deep_links: DeepLinks,
-    #[cfg(all(
-        feature = "external-url",
-        any(
-            target_arch = "wasm32",
-            target_os = "android",
-            target_os = "ios",
-            desktop
-        )
-    ))]
-    /// Opens a URL outside the app on supported targets.
-    pub external_url: ExternalUrl,
-    /// Available on every target: the web and desktop builds are inert, so
-    /// callers need no cfg of their own.
-    #[cfg(feature = "geolocation")]
-    pub geolocation: Geolocation,
-    /// Available on every target: the web and desktop builds are inert, so
-    /// callers need no cfg of their own.
-    #[cfg(feature = "in-app-purchases")]
-    pub in_app_purchases: InAppPurchases,
-    #[cfg(feature = "media")]
-    /// Background media playback, orientation, and picture-in-picture support.
-    pub media: Media,
-    /// Local notifications. Available on every target: the web and desktop
-    /// builds are inert, so callers need no cfg of their own.
-    #[cfg(feature = "notifications")]
-    pub notifications: Notifications,
-    /// Remote push through APNs and FCM. Available on every target: the web
-    /// and desktop builds are inert, so callers need no cfg of their own.
-    #[cfg(feature = "push-notifications")]
-    pub push_notifications: PushNotifications,
-    /// Available on every target, but unlike the others the desktop build reports
-    /// an error rather than doing nothing: a store that silently discards is
-    /// worse than one that says it cannot help.
-    #[cfg(feature = "storage")]
-    pub storage: KeyValueStore,
-    /// Updating the installed app. Available on every target: the web build
-    /// is inert, so callers need no cfg of their own. The same process-wide
-    /// updater as `Updater::new()`.
-    #[cfg(feature = "updater")]
-    pub updater: Updater,
-    /// System-bar insets for an edge-to-edge page, and hiding the bars. On
-    /// every target: inert where `env(safe-area-inset-*)` already works.
-    #[cfg(feature = "safe-area")]
-    pub safe_area: SafeArea,
-}
-
-#[cfg(any(
-    target_arch = "wasm32",
-    target_os = "android",
-    target_os = "ios",
-    desktop
-))]
-impl NativePlugins {
-    /// Creates reactive handles for every plugin enabled for this target.
-    pub fn new() -> Self {
-        Self {
-            #[cfg(feature = "appearance")]
-            appearance: SystemAppearance::new(),
-            #[cfg(all(
-                feature = "auth",
-                any(
-                    target_os = "android",
-                    target_os = "ios",
-                    desktop,
-                    target_arch = "wasm32"
-                )
-            ))]
-            auth: Auth::new(),
-            #[cfg(feature = "back-button")]
-            back_button: BackButton::new(),
-            #[cfg(feature = "camera-microphone")]
-            camera_microphone: CameraMicrophone::new(),
-            #[cfg(feature = "clipboard")]
-            clipboard: Clipboard::new(),
-            #[cfg(feature = "deep-links")]
-            deep_links: DeepLinks::new(),
-            #[cfg(all(
-                feature = "external-url",
-                any(
-                    target_arch = "wasm32",
-                    target_os = "android",
-                    target_os = "ios",
-                    desktop
-                )
-            ))]
-            external_url: ExternalUrl::new(),
-            #[cfg(feature = "geolocation")]
-            geolocation: Geolocation::new(),
-            #[cfg(feature = "in-app-purchases")]
-            in_app_purchases: InAppPurchases::new(),
-            #[cfg(feature = "media")]
-            media: Media::new(),
-            #[cfg(feature = "notifications")]
-            notifications: Notifications::new(),
-            #[cfg(feature = "push-notifications")]
-            push_notifications: PushNotifications::new(),
-            #[cfg(feature = "storage")]
-            storage: KeyValueStore::new(),
-            #[cfg(feature = "updater")]
-            updater: Updater::new(),
-            #[cfg(feature = "safe-area")]
-            safe_area: SafeArea::new(),
-        }
-    }
-}
-
-#[cfg(any(
-    target_arch = "wasm32",
-    target_os = "android",
-    target_os = "ios",
-    desktop
-))]
-impl Default for NativePlugins {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-#[component]
-pub fn NativePluginsProvider(children: Element) -> Element {
-    #[cfg(any(
-        target_arch = "wasm32",
-        target_os = "android",
-        target_os = "ios",
-        desktop
-    ))]
-    let _plugins = use_context_provider(NativePlugins::default);
-    // After the first render, so the page exists to receive the insets.
-    #[cfg(all(feature = "safe-area", target_os = "android"))]
-    use_effect(move || {
-        let _ = _plugins.safe_area.start();
-    });
-
-    rsx! {
-        {children}
-    }
 }
 
 #[cfg(test)]

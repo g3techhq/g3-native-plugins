@@ -4,7 +4,7 @@ use super::production_source;
 fn appearance_asks_the_system_not_the_activity_theme() {
     let source = production_source(include_str!("../appearance.rs"));
     let kotlin = include_str!(
-        "../android/appearance/src/main/kotlin/dev/dioxus/g3_native_plugins/appearance/AppearancePlugin.kt",
+        "../android/appearance/src/main/kotlin/net/g3tech/native_plugins/appearance/AppearancePlugin.kt",
     );
     let gradle = include_str!("../android/appearance/build.gradle.kts");
     assert!(source.contains("#[manganis::ffi(\"src/android/appearance\")]"));
@@ -12,7 +12,7 @@ fn appearance_asks_the_system_not_the_activity_theme() {
     // The Activity's own configuration follows its (light) theme.
     assert!(kotlin.contains("Resources.getSystem().configuration.uiMode"));
     assert!(kotlin.contains("fun isDarkFromRust(): String"));
-    assert!(gradle.contains("namespace = \"dev.dioxus.g3_native_plugins.appearance\""));
+    assert!(gradle.contains("namespace = \"net.g3tech.native_plugins.appearance\""));
     // A switch between light and dark notifies Rust, once per process.
     assert!(kotlin.contains("@JvmStatic external fun notifyRust(plugin: String, kind: String)"));
     assert!(kotlin.contains("activity.application.registerComponentCallbacks"));

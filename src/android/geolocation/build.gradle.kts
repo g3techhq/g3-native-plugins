@@ -6,7 +6,7 @@ plugins {
 }
 
 android {
-    namespace = "dev.dioxus.g3_native_plugins.geolocation"
+    namespace = "net.g3tech.native_plugins.geolocation"
     compileSdk = 34
 
     defaultConfig {

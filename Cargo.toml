@@ -3,7 +3,7 @@ name = "g3-native-plugins"
 version = "0.6.0"
 
 edition = "2024"
-description = "Dioxus plugins for mobile permissions, auth, storage, purchases, media, notifications, self-updates, deep links, and platform integration."
+description = "Native plugins for apps built with Dioxus's dx: mobile permissions, auth, storage, purchases, media, notifications, self-updates, deep links, and platform integration."
 repository = "https://github.com/g3techhq/g3-native-plugins"
 readme = "README.md"
 documentation = "https://docs.rs/g3-native-plugins"
@@ -17,7 +17,7 @@ include = ["Cargo.toml", "build.rs", "README.md", "CHANGELOG.md", "LICENSE-MIT",
 # API on docs.rs's default Linux target, where they would not show up at all.
 # Every feature but `hosted-host`, which needs the Dioxus fork's `hosted`.
 features = [
-    "app-info", "appearance", "auth", "back-button", "camera-microphone", "clipboard",
+    "app-info", "appearance", "auth", "axum", "back-button", "camera-microphone", "clipboard",
     "deep-links", "external-url", "foreground-service", "geolocation", "hosted-page",
     "in-app-purchases", "media", "notifications", "push-notifications", "safe-area",
     "storage", "updater", "updater-install",
@@ -32,8 +32,6 @@ path = "src/lib.rs"
 [dependencies]
 manganis = "=0.8.0-alpha.4"
 cfg-if = "1.0.0"
-dioxus = { version = "=0.8.0-alpha.4", default-features = false, features = ["macro", "hooks"] }
-dioxus-signals = "=0.8.0-alpha.4"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 # The updater's verification: pure Rust with no C to cross-compile, so the
@@ -56,8 +54,10 @@ ndk-context = "0.1.1"
 
 # Hosted mode's host side (`hosted-host`), on every native target: the plugin
 # routes, for the Dioxus fork's `dioxus-hosted` server, which is axum 0.8 on
-# tokio.
+# tokio. Hosted mode is Dioxus's, so this is the only feature that uses Dioxus
+# itself; the plugins reach Kotlin and Swift through manganis.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+dioxus = { version = "=0.8.0-alpha.4", optional = true, default-features = false }
 axum = { version = "0.8", optional = true, default-features = false, features = ["json", "tokio"] }
 futures-util = { version = "0.3", optional = true, default-features = false }
 tokio = { version = "1", optional = true, features = ["rt", "sync", "time"] }
@@ -175,7 +175,7 @@ camera-microphone = ["dep:wasm-bindgen-futures"]
 external-url = []
 geolocation = ["dep:wasm-bindgen-futures", "dep:windows", "dep:block2", "dep:objc2", "dep:objc2-core-location", "dep:objc2-foundation", "dep:zbus", "dep:futures-util"]
 in-app-purchases = []
-media = ["dep:wasm-bindgen-futures", "dioxus/document"]
+media = ["dep:wasm-bindgen-futures"]
 notifications = ["dep:notify-rust", "dep:wasm-bindgen-futures", "dep:block2", "dep:objc2", "dep:objc2-foundation", "dep:objc2-user-notifications"]
 # Android: a foreground service behind an ongoing notification, so its
 # buttons are acted on while the app is in the background. Its own feature
@@ -184,7 +184,7 @@ foreground-service = ["notifications"]
 # Remote push rides on the local plugin: the permission a push needs to be seen
 # is the notification permission, and there is one place to ask for it.
 push-notifications = ["notifications", "dep:wasm-bindgen-futures"]
-# Started by NativePluginsProvider: an app enabling it needs no code.
+# The app calls `SafeArea::new().start()` once the page has rendered.
 safe-area = []
 storage = ["dep:aes-gcm", "dep:dirs", "dep:keyring"]
 updater = ["dep:minisign-verify", "dep:semver", "dep:flate2", "dep:tar", "dep:ureq", "dep:zip"]
@@ -192,6 +192,9 @@ updater = ["dep:minisign-verify", "dep:semver", "dep:flate2", "dep:tar", "dep:ur
 # Play restricts, so a Play build leaves it off and updates through its store
 # page. No effect elsewhere: desktop always installs, iOS never can.
 updater-install = ["updater"]
+# Serving the deep-link files from an axum server (`WellKnownFile::router`),
+# Dioxus fullstack's included. No effect in a web build.
+axum = ["dep:axum"]
 # Hosted mode (the Dioxus fork's `dioxus-hosted`): the app's web build runs in
 # the WebView of a native host. `hosted-page` makes the web build's plugins
 # call the host; `hosted-host` gives the host (Android, iOS or desktop) the
@@ -208,13 +211,12 @@ hosted-page = [
 # turns it on beside this one (`hosted-host = ["dioxus/hosted",
 # "g3-native-plugins/hosted-host"]`). Naming it here would stop Cargo resolving
 # this crate against published Dioxus at all, for every app, hosted or not.
-hosted-host = ["dep:axum", "dep:futures-util", "dep:tokio"]
+hosted-host = ["dep:dioxus", "dep:axum", "dep:futures-util", "dep:tokio"]
 
 [patch.crates-io]
 # Dioxus fork (upstream main + g3 commits; see G3-PATCHES.md there). Local
 # builds use the sibling checkouts via Projects/.cargo/config.toml.
 dioxus = { git = "https://github.com/Gateway3B/dioxus", branch = "main" }
-dioxus-signals = { git = "https://github.com/Gateway3B/dioxus", branch = "main" }
 manganis = { git = "https://github.com/Gateway3B/dioxus", branch = "main" }
 
 [lints.rust]

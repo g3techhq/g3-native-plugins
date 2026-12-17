@@ -4,7 +4,7 @@ use super::production_source;
 fn auth_awaits_each_sign_in_and_has_every_flow_on_every_target() {
     let source = production_source(include_str!("../auth.rs"));
     let kotlin = include_str!(
-        "../android/auth/src/main/kotlin/dev/dioxus/g3_native_plugins/auth/AuthPlugin.kt",
+        "../android/auth/src/main/kotlin/net/g3tech/native_plugins/auth/AuthPlugin.kt",
     );
     let swift = include_str!("../ios/Sources/AuthPlugin.swift");
     // One handle, and each flow exactly once: the same call sites build on
@@ -51,7 +51,7 @@ fn auth_awaits_each_sign_in_and_has_every_flow_on_every_target() {
 fn android_auth_plugin_exposes_google_sign_in() {
     let auth = include_str!("../auth.rs");
     let kotlin_auth = include_str!(
-        "../android/auth/src/main/kotlin/dev/dioxus/g3_native_plugins/auth/AuthPlugin.kt",
+        "../android/auth/src/main/kotlin/net/g3tech/native_plugins/auth/AuthPlugin.kt",
     );
     assert!(auth.contains("#[manganis::ffi(\"src/android/auth\")]"));
     assert!(auth.contains("unsafe extern \"Kotlin\""));
@@ -101,7 +101,7 @@ fn android_auth_plugin_exposes_google_sign_in() {
 fn android_signs_in_with_apple_in_a_custom_tab_and_waits_for_the_return_link() {
     let auth = include_str!("../auth.rs");
     let kotlin_auth = include_str!(
-        "../android/auth/src/main/kotlin/dev/dioxus/g3_native_plugins/auth/AuthPlugin.kt",
+        "../android/auth/src/main/kotlin/net/g3tech/native_plugins/auth/AuthPlugin.kt",
     );
     let gradle = include_str!("../android/auth/build.gradle.kts");
     // Two strings, in this order, to a Kotlin method of this name.

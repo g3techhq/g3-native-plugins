@@ -4,6 +4,46 @@ All notable changes to `g3-native-plugins` are documented here. The format follo
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+Each plugin is now just its handle (`Geolocation::new()`,
+`SystemAppearance.dark()`): nothing to install, no context to read. No plugin
+depends on Dioxus any more; only `hosted-host` does, since hosted mode is
+Dioxus's.
+
+### Added
+
+- `Media::set_page_runner`: how desktop Media reaches the app's WebView,
+  which desktop Rust cannot find on its own.
+- `WellKnownFile`, from `AppleAppSiteAssociation::to_file` and
+  `AndroidAssetLinks::to_file`: the deep-link file's path, content type and
+  body, for any server. With the new `axum` feature it is an axum response,
+  and `router()` mounts it, in a Dioxus fullstack server too.
+
+### Changed
+
+- The Android plugins' Kotlin package is `net.g3tech.native_plugins`, no
+  longer `dev.dioxus.g3_native_plugins`, which borrowed Dioxus's namespace.
+  Nothing stored on a device is named after it, so no data moves. An app's
+  manifest entry or ProGuard rule naming a plugin class needs the new name.
+  Notifications scheduled before the update are scheduled again when it
+  installs; the buttons of one already on screen stop working.
+
+### Removed
+
+- **Breaking:** `NativePlugins` and `NativePluginsProvider`. Make each handle
+  where it is used: `use_context::<NativePlugins>().geolocation` becomes
+  `Geolocation::new()`, the same handle over the same native object. Drop the
+  provider from the root component, and on Android start Safe Area there
+  yourself: `use_effect(|| { let _ = SafeArea::new().start(); })`.
+- **Breaking:** desktop Media no longer runs its script through Dioxus by
+  itself: until the app sets a page runner its calls answer `Err`. A Dioxus
+  app sets one in `main`: `Media::new().set_page_runner(|script| {
+  dioxus::document::eval(script); Ok(()) })`.
+- **Breaking:** the `ios_app_site_association_route!` and
+  `android_asset_links_route!` macros. Merge `to_file().router()` (the `axum`
+  feature) into the server's router instead.
+
 ## [0.6.0] - 2026-12-16
 
 Plugins aim to run everywhere from one call site, with no `cfg` in the app.

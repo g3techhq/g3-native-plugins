@@ -4,7 +4,7 @@ use super::{GEOLOCATION, production_source};
 fn camera_microphone_leaves_the_webview_permission_bridge_to_wry() {
     let source = production_source(include_str!("../camera_microphone.rs"));
     let kotlin = include_str!(
-        "../android/camera_microphone/src/main/kotlin/dev/dioxus/g3_native_plugins/camera_microphone/CameraMicrophonePlugin.kt",
+        "../android/camera_microphone/src/main/kotlin/net/g3tech/native_plugins/camera_microphone/CameraMicrophonePlugin.kt",
     );
     let swift = include_str!("../ios/Sources/CameraMicrophonePlugin.swift");
     assert!(source.contains("pub fn check_permissions(&self)"));

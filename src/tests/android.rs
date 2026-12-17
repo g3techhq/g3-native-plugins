@@ -86,7 +86,7 @@ fn every_jni_loaded_class_has_an_r8_keep_rule() {
             .unwrap_or_else(|| panic!("{module} has no Rust source declaring it"));
         let rules = std::fs::read_to_string(directory.join("consumer-rules.pro"))
             .unwrap_or_else(|error| panic!("{module} ships no consumer-rules.pro: {error}"));
-        let package = format!("dev.dioxus.g3_native_plugins.{module}.");
+        let package = format!("net.g3tech.native_plugins.{module}.");
         let classes: Vec<String> = jni_classes(production_source(&source))
             .into_iter()
             .filter(|class| class.starts_with(&package))

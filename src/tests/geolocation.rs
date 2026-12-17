@@ -4,7 +4,7 @@ use super::{GEOLOCATION, production_source};
 fn geolocation_awaits_its_fix_rather_than_blocking_or_polling() {
     let source = production_source(GEOLOCATION);
     let kotlin = include_str!(
-        "../android/geolocation/src/main/kotlin/dev/dioxus/g3_native_plugins/geolocation/GeolocationPlugin.kt",
+        "../android/geolocation/src/main/kotlin/net/g3tech/native_plugins/geolocation/GeolocationPlugin.kt",
     );
     let swift = include_str!("../ios/Sources/GeolocationPlugin.swift");
     let gradle = include_str!("../android/geolocation/build.gradle.kts");

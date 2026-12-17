@@ -6,7 +6,7 @@ plugins {
 }
 
 android {
-    namespace = "dev.dioxus.g3_native_plugins.updater"
+    namespace = "net.g3tech.native_plugins.updater"
     compileSdk = 34
 
     defaultConfig {

@@ -5,7 +5,9 @@
 [![docs.rs](https://docs.rs/g3-native-plugins/badge.svg)](https://docs.rs/g3-native-plugins)
 [![License](https://img.shields.io/crates/l/g3-native-plugins.svg)](#license)
 
-Dioxus wrappers for native clipboard/share, Apple and Google auth hooks, external URLs, notifications and push, updating the installed app, and deep-link metadata helpers.
+Native plugins for apps built with Dioxus's `dx`: clipboard and share, Apple and Google sign-in, external URLs, storage, location, purchases, media, notifications and push, updating the installed app, deep links, and more.
+
+Each plugin is a handle you make where you need it and call directly (`Geolocation::new()`, `SystemAppearance.dark()`). There is nothing to install and no context to read, so they work in a component, in `main`, on a thread or in a `#[host]` function. No plugin uses Dioxus itself; see [Dioxus](#dioxus).
 
 The Cargo package is `g3-native-plugins`; the Rust crate name is `g3_native_plugins`.
 
@@ -118,7 +120,7 @@ reports a neutral state, as the plugin's docs say. Each handle's
 checking the target:
 
 ```rust,ignore
-let geolocation = use_context::<NativePlugins>().geolocation;
+let geolocation = Geolocation::new();
 if geolocation.is_supported() {
     // show "Find courses near me"
 }
@@ -126,7 +128,7 @@ if geolocation.is_supported() {
 
 | Feature | Android | iOS | Web | Desktop | Notes |
 | --- | --- | --- | --- | --- | --- |
-| `app-info` | yes | yes | `None` | yes\* | Installed package identifier, version and native build. No provider is needed. \*macOS reads the `.app`'s `Info.plist`, Windows the version resource `dx bundle` writes into the executable, Linux a snap's; `None` outside a bundle (`cargo run`), and on Linux outside a Snap. A web page has nothing installed: `None`. |
+| `app-info` | yes | yes | `None` | yes\* | Installed package identifier, version and native build. \*macOS reads the `.app`'s `Info.plist`, Windows the version resource `dx bundle` writes into the executable, Linux a snap's; `None` outside a bundle (`cargo run`), and on Linux outside a Snap. A web page has nothing installed: `None`. |
 | `appearance` | yes | yes | yes | yes | The system's dark-mode setting (`dark()`), which an Android WebView reports wrongly, and the system-bar icon color for an edge-to-edge page. iOS answers from the scene's interface style, a browser from `prefers-color-scheme`, Windows, macOS and GNOME from their own settings. `dark_changed()` follows changes everywhere; on Linux it needs `gsettings` (GNOME and most GTK desktops). |
 | `camera-microphone` | yes | yes | yes | allowed | Permission state and prompting around `getUserMedia`, and the Settings escape hatch. Not a capture API. A browser reads the Permissions API and prompts through `getUserMedia`; desktop WebViews ask for themselves, so there it reports `Granted`. |
 | `clipboard` | yes | yes | yes | yes | Copy plus a share sheet. Windows opens its own Share sheet; macOS and Linux have none here, so `share` copies. `has_share_sheet()` says which happened. On the web a refusal (no permission, no user gesture, a dismissed sheet) is an `Err`. |
@@ -136,17 +138,17 @@ if geolocation.is_supported() {
 | `back-button` | yes | yes | browser's | no | The back *event*, whatever raises it: Android's system back, an iOS left-edge swipe. A browser keeps its own Back. |
 | `deep-links` | yes | yes | router's | yes | Receives the URL a universal link, App Link, or custom scheme opened the app with, through an awaited `next_link()`. In a browser the router already has the URL. On Windows and Linux the OS passes the URL as an argument; a second start hands it to the running app and exits; `register_schemes` registers the app as the handler. macOS sends it as a `GetURL` Apple Event, and the `.app`'s `Info.plist` declares the scheme. |
 | `in-app-purchases` | yes | yes | no store | no store | Products, purchases, subscriptions, and restore. Play Billing and StoreKit 2. |
-| `safe-area` | yes | `env()` | `env()` | n/a | The status bar, cutout and gesture-bar insets of an edge-to-edge page, as CSS variables g3-ui reads; and hiding the system bars. Started by the provider. Only Android needs it; iOS and browsers report `env(safe-area-inset-*)` correctly. |
+| `safe-area` | yes | `env()` | `env()` | n/a | The status bar, cutout and gesture-bar insets of an edge-to-edge page, as CSS variables g3-ui reads; and hiding the system bars. Started by `start()` after the first render. Only Android needs it; iOS and browsers report `env(safe-area-inset-*)` correctly. |
 | `storage` | yes | yes | yes\* | yes\*\* | Key-value storage. Keystore AES-GCM / Keychain. \*Web is `localStorage` and **not** encrypted. \*\*AES-GCM in a file under a key Credential Manager (Windows), the Keychain (macOS) or the Secret Service (Linux: GNOME Keyring, KWallet) keeps; a Linux session without a Secret Service reports an error. |
-| `media` | yes | yes | yes | yes | Background playback, the system's media controls, and Now Playing metadata, from the player's `data-*` attributes. A browser, and a desktop app's WebView, use the Media Session API and their own picture-in-picture. On iOS a `<video>` plays on after the app leaves the foreground only in picture-in-picture. |
+| `media` | yes | yes | yes | yes\* | Background playback, the system's media controls, and Now Playing metadata, from the player's `data-*` attributes. A browser, and a desktop app's WebView, use the Media Session API and their own picture-in-picture. On iOS a `<video>` plays on after the app leaves the foreground only in picture-in-picture. \*Desktop needs the app's page runner, one line in `main`; see [Media](#media). |
 | `notifications` | yes | yes | yes | yes | Local notifications: now or scheduled, buttons and replies, Android channels. A browser uses the Notification API (text only, desktop browsers; Android Chrome refuses page notifications), desktop Windows toasts, macOS's UserNotifications framework (in a signed `.app`) or the freedesktop service, with buttons. Off mobile a schedule fires only while the app runs. |
 | `foreground-service` | yes | no | no | no | An ongoing notification whose foreground service keeps the app running, so its buttons work from the background. Turns on `notifications`. |
 | `push-notifications` | yes | yes | yes | no | Remote push: FCM on Android, APNs on iOS, Web Push in a browser (a service worker this crate ships, and the app's VAPID key from `set_web_push_key`). Turns on `notifications`. |
 | `updater` | yes | yes | deploy | yes | Signed updates of the installed app, from a Tauri-style update server, or the store page for a store build. Android installs the APK with `updater-install`; Windows, macOS and Linux install too; iOS opens an ad hoc or enterprise install link. A web build is updated by deploying it. See [App updates](#app-updates). |
 
 Desktop means Windows, macOS and Linux. It also covers a fullstack app's
-server build: the handles exist and the provider installs the context there
-too, so the same components render on the server unchanged.
+server build: the handles exist there too, so the same components render
+on the server unchanged.
 
 The `deep_links` module's metadata builders are not feature-gated and build
 everywhere, including on the server. Only receiving a link needs the
@@ -267,27 +269,38 @@ API. The app's own manifest covers what it links. Two things to put there:
 The usage-description strings come from `Dioxus.toml`'s `[permissions]`; see
 the camera, microphone and geolocation sections.
 
-## Provide Plugins
+## Using the plugins
 
-Create the provider once near your app root. The provider lazily constructs each native plugin the first time it is used.
+Each plugin is a handle: a `Copy` value whose methods reach one process-wide
+native object, made the first time any handle uses it. Make one wherever it
+is needed; every handle of a plugin is the same plugin:
 
 ```rust,ignore
-use dioxus::prelude::*;
-use g3_native_plugins::NativePluginsProvider;
+use g3_native_plugins::{Clipboard, SystemAppearance};
 
-#[component]
-fn App() -> Element {
-    rsx! { NativePluginsProvider { Outlet::<Route> {} } }
-}
+let dark = SystemAppearance.dark();
+Clipboard::new().copy_to_clipboard("Invite copied".to_string()).await?;
 ```
+
+There is nothing to install first. A few plugins have a `prepare()` worth
+calling early in `main`, because what they receive can arrive during launch
+(the link or notification that opened the app); their sections say which.
+
+### Dioxus
+
+The plugins reach Kotlin and Swift through manganis, which is how `dx` builds
+and bundles them, so the Android and iOS plugins need an app built with `dx`.
+No plugin uses Dioxus itself: only `hosted-host` depends on it, since hosted
+mode is Dioxus's. The one place a plugin needs the app's UI framework, desktop
+Media's page, the app hands it over; see [Media](#media).
 
 ## Clipboard and Share
 
 ```rust,ignore
 use dioxus::prelude::*;
-use g3_native_plugins::NativePlugins;
+use g3_native_plugins::Clipboard;
 
-let clipboard = use_context::<NativePlugins>().clipboard;
+let clipboard = Clipboard::new();
 spawn(async move {
     let result = async {
         clipboard.copy_to_clipboard("Invite copied".to_string()).await?;
@@ -336,7 +349,7 @@ spawn(async move {
 Enable the `auth` feature to expose platform auth helpers:
 
 ```rust,ignore
-let auth = use_context::<NativePlugins>().auth;
+let auth = Auth::new();
 
 // Both client ids from your own Google Cloud project; the plugin uses the web
 // one on Android and the iOS one on iOS.
@@ -458,7 +471,7 @@ WebView reports it correctly too). Make the page follow it with
 `color-scheme`, which is what CSS `light-dark()` resolves against:
 
 ```rust,ignore
-let appearance = use_context::<NativePlugins>().appearance;
+let appearance = SystemAppearance::new();
 if let Some(dark) = appearance.dark() {
     // e.g. set `color-scheme: dark` or `light` on the root element
 }
@@ -495,12 +508,20 @@ let _ = appearance.set_dark_bar_icons(!page_is_dark);
 Android 15 draws every app edge to edge, so the status bar, a camera cutout
 and the gesture or button bar sit over the page. `env(safe-area-inset-*)` is
 how a page avoids them, but Android WebViews before Chrome's edge-to-edge
-support report all four as 0. With `safe-area` enabled, the provider reads the
-insets from the window and keeps `--g3-safe-area-top`, `-right`, `-bottom`
-and `-left` up to date on the root element, in CSS pixels. g3-ui uses those
-ahead of `env()`, so its header, tab bar, sheets and toasts clear the bars
-with no code in the app. iOS and browsers report `env()` correctly already,
-so the feature is inert there: **the `--g3-safe-area-*` variables are never
+support report all four as 0. With `safe-area` enabled, `SafeArea::start()`
+reads the insets from the window and keeps `--g3-safe-area-top`, `-right`,
+`-bottom` and `-left` up to date on the root element, in CSS pixels. g3-ui
+uses those ahead of `env()`, so its header, tab bar, sheets and toasts clear
+the bars. Call `start()` once the page has rendered:
+
+```rust,ignore
+use_effect(|| {
+    let _ = SafeArea::new().start();
+});
+```
+
+In a Dioxus app, put that in the root component. iOS and browsers report
+`env()` correctly already, so the feature is inert there: **the `--g3-safe-area-*` variables are never
 set on iOS or the web**, and `set_bars_hidden` does nothing. Read them with
 `env()` as the fallback, as g3-ui does, so one rule works everywhere:
 
@@ -513,7 +534,7 @@ set on iOS or the web**, and `set_bars_hidden` does nothing. Read them with
 Hidden bars report no inset, so hiding them gives the page the whole screen:
 
 ```rust,ignore
-let safe_area = use_context::<NativePlugins>().safe_area;
+let safe_area = SafeArea::new();
 // A swipe from the edge shows the bars for a moment.
 safe_area.set_bars_hidden(true)?;
 ```
@@ -521,7 +542,7 @@ safe_area.set_bars_hidden(true)?;
 ## External URLs
 
 ```rust,ignore
-let external_url = use_context::<NativePlugins>().external_url;
+let external_url = ExternalUrl::new();
 external_url.open("https://example.com")?;
 ```
 
@@ -535,7 +556,7 @@ call answers at once; the app does not hear what became of the URL.
 ## Storage
 
 ```rust,ignore
-let storage = use_context::<NativePlugins>().storage;
+let storage = KeyValueStore::new();
 
 storage.set("session", &token)?;
 let token = storage.get("session")?;
@@ -545,8 +566,8 @@ storage.remove("session")?;
 ### Clearing it when an account is deleted
 
 Call `g3_native_plugins::clear_storage()` once the server has deleted the
-account (and wherever else the app forgets a user). It needs no provider
-context, so it works straight from the handler that confirms the deletion:
+account (and wherever else the app forgets a user). It needs no handle,
+so it works straight from the handler that confirms the deletion:
 
 ```rust,ignore
 // After the delete-account server function succeeds:
@@ -679,9 +700,9 @@ API 35 emulator: without the line, `NotAllowedError`; with it, two tracks.
 The plugin covers what JavaScript cannot reach:
 
 ```rust,ignore
-use g3_native_plugins::{NativePlugins, PermissionState};
+use g3_native_plugins::{CameraMicrophone, PermissionState};
 
-let capture = use_context::<NativePlugins>().camera_microphone;
+let capture = CameraMicrophone::new();
 
 spawn(async move {
     let result = async {
@@ -735,7 +756,7 @@ WebKit configures the session itself when nothing else has claimed it.
 ## In-App Purchases
 
 ```rust,ignore
-let store = use_context::<NativePlugins>().in_app_purchases;
+let store = InAppPurchases::new();
 
 // At startup. Not at the point of sale — see below.
 store.prepare()?;
@@ -850,9 +871,9 @@ location = { precision = "fine", description = "Find courses near you" }
 Then ask at runtime, which Android requires separately from declaring it:
 
 ```rust,ignore
-use g3_native_plugins::{NativePlugins, PermissionState, PositionOptions};
+use g3_native_plugins::{Geolocation, PermissionState, PositionOptions};
 
-let geolocation = use_context::<NativePlugins>().geolocation;
+let geolocation = Geolocation::new();
 
 spawn(async move {
     let result = async {
@@ -942,7 +963,7 @@ fn main() {
 Then await links wherever routing decisions are made:
 
 ```rust,ignore
-let deep_links = use_context::<NativePlugins>().deep_links;
+let deep_links = DeepLinks::new();
 
 use_future(move || async move {
     while let Ok(url) = deep_links.next_link().await {
@@ -955,8 +976,8 @@ Links are queued rather than pushed at a listener, which is the opposite of the
 back-button contract above and deliberately so: a back press is a live gesture
 that is meaningless once missed, while a deep link is a value that arrives
 before the app has rendered anything able to receive it. The queue lives on the
-native side and is shared by every handle, so preparing early and reading later
-from the provider both see the same links. The native side tells Rust when it
+native side and is shared by every handle, so preparing early in `main` and reading
+later from a component see the same links. The native side tells Rust when it
 queues one, and `next_link()` answers with the oldest waiting link: at once for
 a link queued before anything asked (a cold start), otherwise when the next one
 arrives. It prepares the receiver itself if `prepare()` has not run.
@@ -1028,19 +1049,29 @@ lacks is added.
 ### Serving the well-known files
 
 The `deep_links` module is always available — including on the server — and
-generates the `.well-known` JSON values:
+builds the `.well-known` files. `to_file()` gives the path, content type and
+body, for any server:
 
 ```rust,ignore
-g3_native_plugins::ios_app_site_association_route! {
-    team_id: "TEAMID",
-    bundle_id: "com.example.App",
-    paths: ["/games/*/join"],
-}
+use g3_native_plugins::deep_links::{AndroidAssetLinks, AppleAppSiteAssociation};
 
-g3_native_plugins::android_asset_links_route! {
-    package_name: "com.example.app",
-    sha256_cert_fingerprints: ["AA:BB:CC"],
-}
+let apple = AppleAppSiteAssociation::new("TEAMID", "com.example.App", ["/games/*/join"]).to_file();
+let android = AndroidAssetLinks::new("com.example.app", ["AA:BB:CC"]).to_file();
+// Serve `body` at `path` with `content_type`.
+```
+
+With the `axum` feature a file is an axum response, and `router()` mounts it.
+Turn it on for the server build only, so the app's own builds stay free of a
+web server: `server = ["dioxus/server", "g3-native-plugins/axum"]`. A Dioxus
+fullstack server is axum, so it merges them into its router:
+
+```rust,ignore
+#[cfg(feature = "server")]
+dioxus::serve(|| async move {
+    Ok(dioxus::server::router(App)
+        .merge(apple.router())
+        .merge(android.router()))
+});
 ```
 
 ## System Back
@@ -1076,9 +1107,9 @@ available directly:
 
 ```rust,ignore
 use dioxus::prelude::*;
-use g3_native_plugins::NativePlugins;
+use g3_native_plugins::BackButton;
 
-let back = use_context::<NativePlugins>().back_button;
+let back = BackButton::new();
 let navigator = use_navigator();
 
 // Re-run wherever the route changes.
@@ -1107,7 +1138,7 @@ same reason the plugin avoids `history.back()`.
 ## Media
 
 ```rust,ignore
-let media = use_context::<NativePlugins>().media;
+let media = Media::new();
 media.prepare()?;
 media.set_playback_active(true, "Episode 4")?;
 media.enter_picture_in_picture(16, 9)?;
@@ -1172,6 +1203,30 @@ WebView: the plugin fills the page's `navigator.mediaSession` from the
 `data-*` attributes above (with the `set_playback_active` title as the
 fallback), and without that the entry carries the page's `<title>`.
 
+On desktop the player and its Media Session live in the app's WebView, so
+each call runs a line of JavaScript in the page. On Android and iOS the
+plugin's Kotlin and Swift find the WebView themselves; desktop Rust cannot
+(Windows' WebView2 cannot be found from its window), so the app hands Media a
+page runner once, in `main`:
+
+```rust,ignore
+// A Dioxus app. Media is called from components and handlers, which is
+// where `eval` finds the page.
+Media::new().set_page_runner(|script| {
+    dioxus::document::eval(script);
+    Ok(())
+});
+
+// wry, through the thread that owns the WebView:
+Media::new().set_page_runner(move |script| {
+    proxy
+        .send_event(AppEvent::Evaluate(script.to_string()))
+        .map_err(|error| error.to_string())
+});
+```
+
+Until one is set, the desktop calls answer `Err`.
+
 Android holds CPU and Wi-Fi wake locks while playback is active, including
 buffering. Pause releases the locks immediately, even while the foreground
 service keeps the media controls available during its grace period. Clearing
@@ -1189,16 +1244,16 @@ Android.
 ## Notifications
 
 ```rust,ignore
-use g3_native_plugins::{Notification, NotificationEvent, PermissionState, Schedule};
+use g3_native_plugins::{Notification, NotificationEvent, Notifications, PermissionState, Schedule};
 
 fn main() {
     // Early: a tap that launched the app is delivered during launch, and only
     // to a listener already in place.
-    let _ = g3_native_plugins::Notifications::new().prepare();
+    let _ = Notifications::new().prepare();
     dioxus::launch(App);
 }
 
-let notifications = use_context::<NativePlugins>().notifications;
+let notifications = Notifications::new();
 
 spawn(async move {
     let result = async {
@@ -1305,7 +1360,7 @@ notification of a foreground service, which keeps the app running, so
 ```rust,ignore
 // From something the user did in the app: Android 12+ refuses to start a
 // foreground service from the background.
-let notifications = use_context::<NativePlugins>().notifications;
+let notifications = Notifications::new();
 notifications.create_channel(&Channel {
     id: "session".into(),
     name: "Session".into(),
@@ -1343,7 +1398,7 @@ declaring that type's permission, and removing the special-use one:
         tools:node="remove" />
     <application>
         <service
-            android:name="dev.dioxus.g3_native_plugins.notifications.OngoingService"
+            android:name="net.g3tech.native_plugins.notifications.OngoingService"
             android:foregroundServiceType="connectedDevice"
             tools:replace="android:foregroundServiceType" />
     </application>
@@ -1356,10 +1411,10 @@ nothing else changes.
 ## Push Notifications
 
 ```rust,ignore
-use g3_native_plugins::{FirebaseOptions, PushEvent, PushNotifications};
+use g3_native_plugins::{FirebaseOptions, Notifications, PushEvent, PushNotifications};
 
 fn main() {
-    let _ = g3_native_plugins::Notifications::new().prepare();
+    let _ = Notifications::new().prepare();
     let _ = PushNotifications::new().prepare();
     dioxus::launch(App);
 }
@@ -1372,9 +1427,7 @@ let firebase = FirebaseOptions {
     sender_id: "1234567890".into(),
 };
 
-let plugins = use_context::<NativePlugins>();
-
-let (notifications, push) = (plugins.notifications, plugins.push_notifications);
+let (notifications, push) = (Notifications::new(), PushNotifications::new());
 
 spawn(async move {
     let result = async {
@@ -1520,9 +1573,8 @@ download progress a few times a second, the result, and on Android the system
 installer's answer. In a hosted page the state is the host's, delivered by its
 event stream; in a browser it never changes.
 
-Every `Updater` handle shares one process-wide state, so `Updater::new()` and
-`NativePlugins::updater` are the same updater; `Updater::new()` is for code
-that runs before the provider.
+Every `Updater` handle shares one process-wide state, so `Updater::new()`
+anywhere is the same updater.
 
 `install()` on Windows, macOS and Linux **ends the process** once the new
 version is on its way: save what needs saving before calling it.

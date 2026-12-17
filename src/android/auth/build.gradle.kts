@@ -6,7 +6,7 @@ plugins {
 }
 
 android {
-    namespace = "dev.dioxus.g3_native_plugins.auth"
+    namespace = "net.g3tech.native_plugins.auth"
     compileSdk = 34
 
     defaultConfig {

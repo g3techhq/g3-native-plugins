@@ -1,5 +1,8 @@
 set windows-shell := ["powershell.exe", "-NoLogo", "-NoProfile", "-Command"]
 
+# Every plugin but `hosted-host`, which needs the Dioxus fork's `hosted`.
+plugins := "--features app-info,appearance,auth,axum,back-button,camera-microphone,clipboard,deep-links,external-url,foreground-service,geolocation,in-app-purchases,media,notifications,push-notifications,safe-area,storage,updater,updater-install"
+
 default:
     @just --list
 
@@ -16,6 +19,8 @@ format-check:
 
 check:
     cargo check
+    cargo check {{plugins}}
+    cargo check {{plugins}} --target wasm32-unknown-unknown
     cargo check --all-features --features dioxus/hosted
     cargo check --all-features --features dioxus/hosted --target wasm32-unknown-unknown
 
@@ -25,6 +30,8 @@ lint:
 
 lint-strict:
     cargo clippy --all-targets --no-deps -- -D warnings
+    cargo clippy {{plugins}} --no-deps -- -D warnings
+    cargo clippy {{plugins}} --target wasm32-unknown-unknown --no-deps -- -D warnings
     cargo clippy --all-targets --all-features --features dioxus/hosted --no-deps -- -D warnings
     cargo clippy --all-features --features dioxus/hosted --target wasm32-unknown-unknown --no-deps -- -D warnings
 
@@ -65,6 +72,7 @@ style-test:
 check-ios:
     cargo clippy --target aarch64-apple-ios --all-features --features dioxus/hosted --no-deps -- -D warnings
     cargo clippy --target aarch64-apple-ios --no-deps --features "appearance back-button clipboard external-url media storage" -- -D warnings
+    cargo clippy --target aarch64-apple-ios {{plugins}} --no-deps -- -D warnings
     scripts/check-swift-subset.sh
 
 # The native-only testbed must be checked on a supported platform target.

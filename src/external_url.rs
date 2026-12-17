@@ -8,7 +8,7 @@ unsafe extern "Kotlin" {
 }
 
 #[cfg(target_os = "android")]
-const EXTERNAL_URL_CLASS: &str = "dev.dioxus.g3_native_plugins.external_url.ExternalUrlPlugin";
+const EXTERNAL_URL_CLASS: &str = "net.g3tech.native_plugins.external_url.ExternalUrlPlugin";
 
 #[cfg(target_os = "android")]
 type ExternalUrlHandle = crate::android_bridge::AndroidPlugin;
@@ -28,7 +28,7 @@ unsafe extern "Swift" {
 /// the scheme.
 ///
 /// ```rust,ignore
-/// let external_url = use_context::<NativePlugins>().external_url;
+/// let external_url = ExternalUrl::new();
 /// external_url.open("https://example.com")?;
 /// ```
 ///
@@ -56,9 +56,9 @@ fn plugin() -> Result<&'static ExternalUrlHandle, String> {
 }
 
 impl ExternalUrl {
-    /// A handle on the process-wide plugin, which is made on first use. Public
-    /// so code outside a component (a `#[host]` function in a hosted app) can
-    /// hold one; in components, use [`crate::NativePlugins`].
+    /// A handle on the process-wide plugin, which is made on first use. Make
+    /// one wherever it is needed (a component, a handler, `main`, a `#[host]`
+    /// function): every handle reaches the same plugin.
     pub const fn new() -> Self {
         Self
     }

@@ -9,7 +9,7 @@ unsafe extern "Kotlin" {
 }
 
 #[cfg(target_os = "android")]
-const STORAGE_CLASS: &str = "dev.dioxus.g3_native_plugins.storage.StoragePlugin";
+const STORAGE_CLASS: &str = "net.g3tech.native_plugins.storage.StoragePlugin";
 
 #[cfg(target_os = "android")]
 type StorageHandle = crate::android_bridge::AndroidPlugin;
@@ -49,7 +49,7 @@ unsafe extern "Swift" {
 /// is readable by any script on the origin — see below.
 ///
 /// ```rust,ignore
-/// let storage = use_context::<NativePlugins>().storage;
+/// let storage = KeyValueStore::new();
 ///
 /// storage.set("session", &token)?;
 /// if let Some(token) = storage.get("session")? {
@@ -94,11 +94,9 @@ unsafe extern "Swift" {
 pub struct KeyValueStore;
 
 impl KeyValueStore {
-    /// Construct without touching the platform; the store opens on first use.
-    ///
-    /// Public, unlike most plugins here, so an app can read its configuration
-    /// before `dioxus::launch`, when there is no context to hold a
-    /// [`crate::NativePlugins`] yet.
+    /// A handle on the store, without touching the platform; the store opens
+    /// on first use. Make one wherever it is needed, before `launch` included,
+    /// to read configuration: every handle reaches the same store.
     pub const fn new() -> Self {
         Self
     }
@@ -184,8 +182,8 @@ impl KeyValueStore {
 /// Deletes everything the app stored through [`KeyValueStore`]: the call to
 /// make when the user deletes their account, after the server has.
 ///
-/// Needs no [`crate::NativePlugins`] context, so it works from the handler that
-/// confirms the deletion, from a sign-out path, or before `dioxus::launch`. It
+/// Needs no handle, so it works from the handler that confirms the deletion,
+/// from a sign-out path, or before the app launches. It
 /// is [`KeyValueStore::clear`] on a fresh store:
 ///
 /// - **iOS:** removes this plugin's Keychain items. Do this on deletion: iOS

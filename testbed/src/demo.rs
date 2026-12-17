@@ -9,7 +9,10 @@ mod pages;
 mod style;
 
 use dioxus::prelude::*;
-use g3_native_plugins::{NativePlugins, NativePluginsProvider, NotificationEvent};
+use g3_native_plugins::{
+    BackButton, DeepLinks, KeyValueStore, NotificationEvent, Notifications, SafeArea,
+    SystemAppearance,
+};
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -179,19 +182,18 @@ pub const PLATFORM: &str = if cfg!(target_os = "ios") {
 #[component]
 pub fn DemoApp() -> Element {
     rsx! {
-        NativePluginsProvider { Shell {} }
+        Shell {}
     }
 }
 
 #[component]
 fn Shell() -> Element {
-    let plugins = use_context::<NativePlugins>();
-
     // A theme change recreates the Android Activity, which restarts the app.
     // The screen that was open comes back if the restart was just now.
     let page = use_signal(|| {
-        let saved = plugins.storage.get(RESUME_KEY).ok().flatten()?;
-        let _ = plugins.storage.remove(RESUME_KEY);
+        let storage = KeyValueStore::new();
+        let saved = storage.get(RESUME_KEY).ok().flatten()?;
+        let _ = storage.remove(RESUME_KEY);
         let (key, at) = saved.split_once('|')?;
         let at: u64 = at.parse().ok()?;
         (now_ms().saturating_sub(at) < 30_000)
@@ -211,18 +213,21 @@ fn Shell() -> Element {
     };
     use_context_provider(|| inbox);
 
+    // After the first render, so the page exists to receive the insets.
+    use_effect(|| {
+        let _ = SafeArea::new().start();
+    });
+
     // The system theme, which the WebView would misreport as light, followed
     // as it changes: the Activity handles a theme change without a restart.
-    let mut dark = use_signal(|| plugins.appearance.dark());
+    let mut dark = use_signal(|| SystemAppearance::new().dark());
     use_context_provider(|| Theme(dark));
     use_effect(move || {
-        let _ = plugins
-            .appearance
-            .set_dark_bar_icons(!dark().unwrap_or(false));
+        let _ = SystemAppearance::new().set_dark_bar_icons(!dark().unwrap_or(false));
     });
     use_future(move || async move {
         loop {
-            let now = plugins.appearance.dark_changed().await;
+            let now = SystemAppearance::new().dark_changed().await;
             dark.set(now);
         }
     });
@@ -231,7 +236,7 @@ fn Shell() -> Element {
     // at home it leaves the app as usual.
     use_effect(move || {
         let away = nav.page.read().is_some();
-        let _ = plugins.back_button.set_intercepting(away);
+        let _ = BackButton::new().set_intercepting(away);
     });
     use_future(move || async move {
         let mut listener = document::eval(
@@ -246,7 +251,7 @@ fn Shell() -> Element {
 
     // A link opens its screen, whenever it arrives.
     use_future(move || async move {
-        let deep_links = plugins.deep_links;
+        let deep_links = DeepLinks::new();
         while let Ok(url) = deep_links.next_link().await {
             let mut links = inbox.links;
             links.write().insert(0, url);
@@ -256,7 +261,7 @@ fn Shell() -> Element {
 
     // Taps and replies come back as events, and open their screen too.
     use_future(move || async move {
-        let notifications = plugins.notifications;
+        let notifications = Notifications::new();
         while let Ok(event) = notifications.next_event().await {
             let line = match event {
                 NotificationEvent::Received { notification } => {
@@ -336,13 +341,10 @@ fn Home() -> Element {
 #[component]
 fn Screen(demo: Demo) -> Element {
     let nav = use_context::<Nav>();
-    let plugins = use_context::<NativePlugins>();
 
     // Remembered for a restart the theme demo causes.
     use_hook(move || {
-        let _ = plugins
-            .storage
-            .set(RESUME_KEY, &format!("{}|{}", demo.key(), now_ms()));
+        let _ = KeyValueStore::new().set(RESUME_KEY, &format!("{}|{}", demo.key(), now_ms()));
     });
 
     rsx! {

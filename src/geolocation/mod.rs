@@ -12,7 +12,7 @@ unsafe extern "Kotlin" {
 }
 
 #[cfg(target_os = "android")]
-const GEOLOCATION_CLASS: &str = "dev.dioxus.g3_native_plugins.geolocation.GeolocationPlugin";
+const GEOLOCATION_CLASS: &str = "net.g3tech.native_plugins.geolocation.GeolocationPlugin";
 
 #[cfg(target_os = "android")]
 type GeolocationHandle = crate::android_bridge::AndroidPlugin;
@@ -126,7 +126,7 @@ pub enum LocationState {
 /// and nothing polls.
 ///
 /// ```rust,ignore
-/// let geolocation = use_context::<NativePlugins>().geolocation;
+/// let geolocation = Geolocation::new();
 /// spawn(async move {
 ///     let result = async {
 ///         if geolocation.check_permissions()?.location != PermissionState::Granted {
@@ -178,7 +178,9 @@ fn plugin() -> Result<&'static GeolocationHandle, String> {
 }
 
 impl Geolocation {
-    /// A handle on the process-wide plugin, which is made on first use.
+    /// A handle on the process-wide plugin, which is made on first use. Make
+    /// one wherever it is needed (a component, a handler, `main`, a `#[host]`
+    /// function): every handle reaches the same plugin.
     pub const fn new() -> Self {
         Self
     }

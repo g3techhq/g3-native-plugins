@@ -64,14 +64,14 @@ fn checked(info: AppInfo) -> Result<AppInfo, String> {
 /// - **Web**: `None`. Nothing is installed; the page is whatever the server
 ///   sent, and its version is the app's own business.
 ///
-/// No provider context or permission request is needed. Never substitute a
+/// No handle or permission request is needed. Never substitute a
 /// content-bundle version for this result when deciding whether a store update
 /// is required.
 pub fn installed_app_info() -> Result<Option<AppInfo>, String> {
     #[cfg(target_os = "android")]
     {
         let plugin = crate::android_bridge::AndroidPlugin::new(
-            "dev.dioxus.g3_native_plugins.app_info.AppInfoPlugin",
+            "net.g3tech.native_plugins.app_info.AppInfoPlugin",
         )?;
         let value = plugin
             .call_string("appInfoFromRust")?
@@ -212,7 +212,7 @@ mod tests {
     #[test]
     fn bridge_contracts_match_both_platforms() {
         let kotlin = include_str!(
-            "android/app_info/src/main/kotlin/dev/dioxus/g3_native_plugins/app_info/AppInfoPlugin.kt"
+            "android/app_info/src/main/kotlin/net/g3tech/native_plugins/app_info/AppInfoPlugin.kt"
         );
         let swift = include_str!("ios/Sources/AppInfoPlugin.swift");
         for source in [kotlin, swift] {

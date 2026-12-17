@@ -4,7 +4,7 @@ use super::{STORAGE, production_source};
 fn storage_encrypts_values_and_refuses_to_pretend_on_desktop() {
     let source = production_source(STORAGE);
     let kotlin = include_str!(
-        "../android/storage/src/main/kotlin/dev/dioxus/g3_native_plugins/storage/StoragePlugin.kt",
+        "../android/storage/src/main/kotlin/net/g3tech/native_plugins/storage/StoragePlugin.kt",
     );
     let swift = include_str!("../ios/Sources/StoragePlugin.swift");
     let gradle = include_str!("../android/storage/build.gradle.kts");

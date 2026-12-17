@@ -13,7 +13,7 @@
              tools:replace="android:foregroundServiceType"; the README shows
              how. -->
         <service
-            android:name="dev.dioxus.g3_native_plugins.notifications.OngoingService"
+            android:name="net.g3tech.native_plugins.notifications.OngoingService"
             android:exported="false"
             android:foregroundServiceType="specialUse">
             <property

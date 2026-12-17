@@ -7,7 +7,7 @@
             android:name="dev.dioxus.main.MainActivity"
             android:launchMode="singleTask" />
         <service
-            android:name="dev.dioxus.g3_native_plugins.push_notifications.PushMessagingService"
+            android:name="net.g3tech.native_plugins.push_notifications.PushMessagingService"
             android:exported="false">
             <intent-filter>
                 <action android:name="com.google.firebase.MESSAGING_EVENT" />

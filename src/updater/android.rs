@@ -42,10 +42,10 @@ mod install_module {
     }
 }
 
-const UPDATER_CLASS: &str = "dev.dioxus.g3_native_plugins.updater.UpdaterPlugin";
+const UPDATER_CLASS: &str = "net.g3tech.native_plugins.updater.UpdaterPlugin";
 
 #[cfg(feature = "updater-install")]
-const INSTALL_CLASS: &str = "dev.dioxus.g3_native_plugins.updater_install.UpdaterInstallPlugin";
+const INSTALL_CLASS: &str = "net.g3tech.native_plugins.updater_install.UpdaterInstallPlugin";
 
 /// What [`Native::install`] got as far as.
 #[cfg_attr(

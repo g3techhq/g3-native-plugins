@@ -8,7 +8,7 @@ unsafe extern "Kotlin" {
 }
 
 #[cfg(target_os = "android")]
-const CLIPBOARD_CLASS: &str = "dev.dioxus.g3_native_plugins.clipboard.ClipboardPlugin";
+const CLIPBOARD_CLASS: &str = "net.g3tech.native_plugins.clipboard.ClipboardPlugin";
 
 #[cfg(target_os = "android")]
 type ClipboardHandle = crate::android_bridge::AndroidPlugin;
@@ -41,7 +41,7 @@ unsafe extern "Swift" {
 /// they finish on the first poll.
 ///
 /// ```rust,ignore
-/// let clipboard = use_context::<NativePlugins>().clipboard;
+/// let clipboard = Clipboard::new();
 /// spawn(async move {
 ///     let result = async {
 ///         if clipboard.has_share_sheet() {
@@ -88,9 +88,9 @@ fn plugin() -> Result<&'static ClipboardHandle, String> {
 static SYSTEM: std::sync::Mutex<Option<arboard::Clipboard>> = std::sync::Mutex::new(None);
 
 impl Clipboard {
-    /// A handle on the process-wide clipboard. Public so code outside a
-    /// component (a `#[host]` function in a hosted app) can hold one; in
-    /// components, use [`crate::NativePlugins`].
+    /// A handle on the process-wide plugin, which is made on first use. Make
+    /// one wherever it is needed (a component, a handler, `main`, a `#[host]`
+    /// function): every handle reaches the same plugin.
     pub const fn new() -> Self {
         Self
     }

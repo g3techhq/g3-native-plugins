@@ -11,8 +11,9 @@
 //! correctly, so there this is inert and the variables stay unset: read them
 //! as `var(--g3-safe-area-top, env(safe-area-inset-top))`.
 //!
-//! [`NativePluginsProvider`](crate::NativePluginsProvider) starts it, so an
-//! app enabling the feature needs no code. A hosted page forwards both calls
+//! Call [`SafeArea::start`] once the page has rendered, from an effect. In a
+//! Dioxus app `NativePluginsProvider` does that
+//! for you, so enabling the feature needs no code. A hosted page forwards both calls
 //! to its host, whose WebView is the one with the insets.
 
 /// Declared for its side effect: this is what tells `dx` to build and bundle
@@ -24,7 +25,7 @@ unsafe extern "Kotlin" {
 }
 
 #[cfg(target_os = "android")]
-const SAFE_AREA_CLASS: &str = "dev.dioxus.g3_native_plugins.safe_area.SafeAreaPlugin";
+const SAFE_AREA_CLASS: &str = "net.g3tech.native_plugins.safe_area.SafeAreaPlugin";
 
 /// Publishes system-bar insets to the page, and hides or shows the bars.
 #[derive(Debug, Clone, Copy, Default)]
@@ -40,9 +41,9 @@ fn plugin() -> Result<&'static crate::android_bridge::AndroidPlugin, String> {
 }
 
 impl SafeArea {
-    /// A handle on the process-wide plugin, which is made on first use. Public
-    /// so code outside a component (a `#[host]` function in a hosted app) can
-    /// hold one; in components, use [`crate::NativePlugins`].
+    /// A handle on the process-wide plugin, which is made on first use. Make
+    /// one wherever it is needed (a component, a handler, `main`, a `#[host]`
+    /// function): every handle reaches the same plugin.
     pub const fn new() -> Self {
         Self
     }

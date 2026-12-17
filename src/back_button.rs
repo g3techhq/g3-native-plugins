@@ -17,7 +17,7 @@ unsafe extern "Swift" {
 }
 
 #[cfg(target_os = "android")]
-const BACK_BUTTON_PLUGIN_CLASS: &str = "dev.dioxus.g3_native_plugins.back_button.BackButtonPlugin";
+const BACK_BUTTON_PLUGIN_CLASS: &str = "net.g3tech.native_plugins.back_button.BackButtonPlugin";
 
 /// DOM event dispatched on `window` for an intercepted system-back request.
 ///
@@ -90,11 +90,8 @@ static INTERCEPTING: AtomicBool = AtomicBool::new(false);
 
 impl BackButton {
     /// A handle on the process-wide system-back plugin, unprepared and not
-    /// intercepting until asked.
-    ///
-    /// Most apps obtain this through [`crate::NativePluginsProvider`]. The
-    /// public constructor also lets integration crates own the plugin when an
-    /// app does not otherwise need a native-plugin provider.
+    /// intercepting until asked. Make one wherever it is needed: every handle
+    /// reaches the same plugin.
     pub const fn new() -> Self {
         Self
     }

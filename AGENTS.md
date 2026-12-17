@@ -6,8 +6,8 @@ too. Follow these over your defaults.
 
 ## What this is
 
-**g3-native-plugins** wraps native platform capabilities for Dioxus apps:
-clipboard and share, Apple and Google sign-in, external URLs, key-value
+**g3-native-plugins** wraps native platform capabilities for apps built with
+`dx`: clipboard and share, Apple and Google sign-in, external URLs, key-value
 storage, camera and microphone permission, geolocation, in-app purchases,
 system Back, background media, deep links (receiving them, and the
 metadata files a server hosts for them), local and push notifications, and
@@ -29,7 +29,7 @@ with apps and must stay true.
 ## Map
 
 ```
-src/lib.rs              NativePlugins (the handles) and NativePluginsProvider
+src/lib.rs              The exports: one handle type per plugin
 src/<plugin>.rs         The Rust side of each plugin, behind its feature
 src/<plugin>/           A larger plugin: the shared API in mod.rs, one file per
                         platform (geolocation, notifications, deep_links,
@@ -108,20 +108,25 @@ If you could not do one of these, say which and why.
   [docs/callbacks.md](docs/callbacks.md); geolocation is the reference.
 - Every completion notifies, failures included, after the value is stored.
 - Handles are `Copy` with `&self` methods, over one native object per process
-  (`crate::native::Shared`).
+  (`crate::native::Shared`), and made directly (`Geolocation::new()`). They
+  are the whole API: no provider, no context, nothing to install. What a
+  plugin needs done after the page renders (Safe Area's `start`) is a call
+  the app makes.
 
 ### Apps and hydration
 
-- `NativePluginsProvider` renders only its children on every target and
-  installs the context on every target, the server included, so a
-  server-rendered tree and a hydrated one match and components read the
-  context without a target check. Keep it that way: no markup depends on the
-  platform. Usage examples carry no `cfg`.
+- Handles exist on every target, the server included, so a server-rendered
+  tree and a hydrated one match with no target check. No markup depends on
+  the platform. Usage examples carry no `cfg`.
 - Interception that changes platform behaviour (system Back) is opt-in, and
   falls through to the platform when nothing claims it.
 
 ### Dioxus
 
+- **Plugins are framework-free.** Where one needs something only the app's
+  framework has (a page to run script in), the app hands it over
+  (`Media::set_page_runner`). Dioxus is an optional dependency that only
+  `hosted-host` turns on; CI checks that no plugin brings it.
 - Hooks run unconditionally, before any early return; `use_effect` keeps its
   first closure.
 - No `use_reactive!`. Never hold a signal borrow across `.await`.

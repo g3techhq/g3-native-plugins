@@ -6,7 +6,7 @@ plugins {
 }
 
 android {
-    namespace = "dev.dioxus.g3_native_plugins.safe_area"
+    namespace = "net.g3tech.native_plugins.safe_area"
     compileSdk = 34
 
     defaultConfig {

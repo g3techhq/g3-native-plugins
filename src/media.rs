@@ -24,7 +24,7 @@ unsafe extern "Swift" {
 }
 
 #[cfg(target_os = "android")]
-const MEDIA_PLUGIN_CLASS: &str = "dev.dioxus.g3_native_plugins.media.MediaPlugin";
+const MEDIA_PLUGIN_CLASS: &str = "net.g3tech.native_plugins.media.MediaPlugin";
 
 /// Playback that survives leaving the app, and the controls that go with it.
 ///
@@ -77,17 +77,45 @@ fn plugin() -> Result<&'static MediaHandle, String> {
 }
 
 impl Media {
-    /// A handle on the process-wide plugin, which is made on first use.
-    /// Public so code outside a component (a `#[host]` function in a hosted
-    /// app) can hold one; in components, use [`crate::NativePlugins`].
+    /// A handle on the process-wide plugin, which is made on first use. Make
+    /// one wherever it is needed (a component, a handler, `main`, a `#[host]`
+    /// function): every handle reaches the same plugin.
     pub const fn new() -> Self {
         Self
     }
 
     /// Whether the calls reach the system's media controls: everywhere, through
     /// the page's Media Session in a browser and in a desktop app's WebView.
+    /// On desktop the page is reached through a page runner; see
+    /// [`set_page_runner`](Self::set_page_runner).
     pub const fn is_supported(&self) -> bool {
         true
+    }
+
+    /// Desktop only: how the calls reach the page. A desktop app's player is
+    /// a `<video>` in its WebView, whose Media Session drives the desktop's
+    /// media controls, so each call is a line of JavaScript run in that page.
+    /// Desktop Rust has no handle on the app's WebView (Windows' WebView2
+    /// cannot be found from its window), so the app hands one over, once:
+    ///
+    /// ```rust,ignore
+    /// // A Dioxus app, in `main`: Media is called from components and handlers,
+    /// // which is where `eval` finds the page.
+    /// Media::new().set_page_runner(|script| {
+    ///     dioxus::document::eval(script);
+    ///     Ok(())
+    /// });
+    /// ```
+    ///
+    /// Anything else passes wry's `WebView::evaluate_script`, or a message to
+    /// the thread that owns the WebView. Until one is set, desktop calls
+    /// answer `Err`. Setting it again replaces it. Inert on other targets,
+    /// whose native side finds the page itself.
+    pub fn set_page_runner(&self, runner: impl Fn(&str) -> Result<(), String> + Send + 'static) {
+        #[cfg(desktop)]
+        desktop::set_runner(Box::new(runner));
+        #[cfg(not(desktop))]
+        drop(runner);
     }
 
     /// Initializes the media session: Android's session and listeners, the
@@ -393,23 +421,44 @@ mod web {
 
 /// A desktop app's page runs in the system WebView (WebView2, WKWebView,
 /// WebKitGTK), whose Media Session already reaches the desktop's media
-/// controls, so desktop runs the browser's script inside the page.
+/// controls, so desktop runs the browser's script inside the page, through
+/// the app's page runner.
 #[cfg(desktop)]
 mod desktop {
-    /// Runs one of the page script's functions with `args`, through the
-    /// Dioxus document of the calling component. Outside a running Dioxus app
-    /// there is no page to reach, and that is an error.
-    pub(super) fn call(method: &str, args: serde_json::Value) -> Result<(), String> {
-        if dioxus::dioxus_vdom::Runtime::try_current().is_none() {
-            return Err(format!(
-                "Media {method} needs a running Dioxus app: call it from a component or a handler"
-            ));
-        }
+    use std::sync::Mutex;
+
+    type Runner = Box<dyn Fn(&str) -> Result<(), String> + Send>;
+
+    /// The app's page runner, from [`super::Media::set_page_runner`].
+    static RUNNER: Mutex<Option<Runner>> = Mutex::new(None);
+
+    pub(super) fn set_runner(runner: Runner) {
+        *RUNNER
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(runner);
+    }
+
+    /// The JavaScript that installs the page script, once, and calls one of
+    /// its functions with `args`.
+    pub(super) fn script(method: &str, args: &serde_json::Value) -> String {
         let method = serde_json::Value::String(method.to_string());
-        dioxus::document::eval(&format!(
-            "(() => {{ {} }})()[{method}]({args});",
-            super::PAGE_SCRIPT
-        ));
-        Ok(())
+        format!("(() => {{ {} }})()[{method}]({args});", super::PAGE_SCRIPT)
+    }
+
+    /// Runs one of the page script's functions with `args` in the app's
+    /// page, through the app's runner.
+    pub(super) fn call(method: &str, args: serde_json::Value) -> Result<(), String> {
+        let script = script(method, &args);
+        if let Some(runner) = RUNNER
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .as_ref()
+        {
+            return runner(&script);
+        }
+        Err(format!(
+            "Media {method} has no page to reach on desktop: hand it one with \
+             `Media::set_page_runner`"
+        ))
     }
 }

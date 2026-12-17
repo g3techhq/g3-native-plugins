@@ -5,7 +5,7 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 android {
-    namespace = "dev.dioxus.g3_native_plugins.app_info"
+    namespace = "net.g3tech.native_plugins.app_info"
     compileSdk = 34
     defaultConfig {
         minSdk = 24

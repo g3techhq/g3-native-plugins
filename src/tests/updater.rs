@@ -7,10 +7,10 @@ fn updater_installs_nothing_unsigned_and_keeps_decisions_in_rust() {
     let android = production_source(include_str!("../updater/android.rs"));
     let ios = production_source(include_str!("../updater/ios.rs"));
     let kotlin = include_str!(
-        "../android/updater/src/main/kotlin/dev/dioxus/g3_native_plugins/updater/UpdaterPlugin.kt",
+        "../android/updater/src/main/kotlin/net/g3tech/native_plugins/updater/UpdaterPlugin.kt",
     );
     let installer = include_str!(
-        "../android/updater_install/src/main/kotlin/dev/dioxus/g3_native_plugins/updater_install/UpdaterInstallPlugin.kt",
+        "../android/updater_install/src/main/kotlin/net/g3tech/native_plugins/updater_install/UpdaterInstallPlugin.kt",
     );
     let manifest = include_str!("../android/updater/src/main/AndroidManifest.xml");
     let install_manifest = include_str!("../android/updater_install/src/main/AndroidManifest.xml");

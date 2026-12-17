@@ -23,7 +23,7 @@ mod foreground_module {
 }
 
 #[cfg(target_os = "android")]
-const NOTIFICATIONS_CLASS: &str = "dev.dioxus.g3_native_plugins.notifications.NotificationsPlugin";
+const NOTIFICATIONS_CLASS: &str = "net.g3tech.native_plugins.notifications.NotificationsPlugin";
 
 #[cfg(target_os = "android")]
 type NotificationsHandle = crate::android_bridge::AndroidPlugin;
@@ -359,7 +359,7 @@ pub struct Action {
 /// platforms — the counterpart of Tauri's notification plugin.
 ///
 /// ```rust,ignore
-/// let notifications = use_context::<NativePlugins>().notifications;
+/// let notifications = Notifications::new();
 /// spawn(async move {
 ///     let result = async {
 ///         if notifications.check_permissions().await? != PermissionState::Granted {
@@ -516,12 +516,10 @@ fn take_event(plugin: &NotificationsHandle) -> Result<Option<NotificationEvent>,
 }
 
 impl Notifications {
-    /// A handle on the process-wide plugin, which is made on first use.
-    ///
-    /// Public, unlike most plugins here, so an app can
-    /// [`prepare`](Notifications::prepare) in `main`. The event queue lives on
-    /// the native side, so an early handle and the provider's own see the
-    /// same events.
+    /// A handle on the process-wide plugin, which is made on first use. Make
+    /// one wherever it is needed, `main` included, to
+    /// [`prepare`](Notifications::prepare) early: the event queue lives on the
+    /// native side, so every handle sees the same events.
     pub const fn new() -> Self {
         Self
     }

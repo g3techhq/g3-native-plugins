@@ -25,8 +25,9 @@ mod style;
 
 use dioxus::prelude::*;
 use g3_native_plugins::{
-    DeepLinks, NativePlugins, NativePluginsProvider, NotificationEvent, Notifications, PushEvent,
-    PushNotifications, Updater, UpdaterConfig, UpdaterState,
+    Auth, BackButton, CameraMicrophone, Clipboard, DeepLinks, ExternalUrl, Geolocation,
+    InAppPurchases, KeyValueStore, Media, NotificationEvent, Notifications, PushEvent,
+    PushNotifications, SafeArea, SystemAppearance, Updater, UpdaterConfig, UpdaterState,
 };
 use report::Reporter;
 use status::{Results, Status, Summary};
@@ -55,6 +56,12 @@ fn main() {
         "BJg7NvK0kyxFBHv-xM9q2hcfEgoLZhHYw1RYYNGKmDgPTiGOKkw-EY3xO68gCEnL3iP53RNGBjYftJgd4ZFAbw4",
     );
     let _ = push.prepare();
+    // Desktop Media runs its script in the page; Media is called from
+    // components and handlers, where `eval` finds this window's page.
+    Media::new().set_page_runner(|script| {
+        dioxus::document::eval(script);
+        Ok(())
+    });
     let _ = Updater::new().configure(
         UpdaterConfig::new(UPDATER_TEST_KEY, env!("CARGO_PKG_VERSION")).endpoint(
             "https://g3-testbed.example.com/updates/{{target}}/{{arch}}/{{current_version}}",
@@ -91,18 +98,20 @@ fn main() {
 #[component]
 fn App() -> Element {
     rsx! {
-        NativePluginsProvider { Harness {} }
+        Harness {}
     }
 }
 
 #[component]
 fn Harness() -> Element {
-    let plugins = use_context::<NativePlugins>();
     let log = use_signal(Vec::<String>::new);
     let results: Results = use_signal(BTreeMap::new);
     use_context_provider(|| results);
     let reporter = Reporter { log, results };
     use_context_provider(|| reporter);
+
+    // After the first render, so the page exists to receive the insets.
+    use_effect(move || reporter.result("safe-area.start", SafeArea::new().start()));
 
     // The automatic half of the run: everything that either succeeds or fails
     // on its own, with nobody waiting to tap anything. A task rather than an
@@ -114,7 +123,7 @@ fn Harness() -> Element {
         // Storage is the one plugin provable end to end without a store
         // account, a fix, or a tap: write, read back, list, delete, and
         // complain if any step disagrees.
-        let storage = plugins.storage;
+        let storage = KeyValueStore::new();
         let round_trip = (|| -> Result<String, String> {
             storage.prepare()?;
             // A second launch also checks that the previous successful native
@@ -141,8 +150,8 @@ fn Harness() -> Element {
         })();
         reporter.result("storage", round_trip);
 
-        reporter.result("deep-links", plugins.deep_links.prepare());
-        reporter.result("appearance.dark", Ok(plugins.appearance.dark()));
+        reporter.result("deep-links", DeepLinks::new().prepare());
+        reporter.result("appearance.dark", Ok(SystemAppearance::new().dark()));
         reporter.text(
             "app-info",
             g3_native_plugins::installed_app_info().and_then(|info| {
@@ -154,20 +163,20 @@ fn Harness() -> Element {
         );
         reporter.result(
             "geolocation.permissions",
-            plugins.geolocation.check_permissions(),
+            Geolocation::new().check_permissions(),
         );
         reporter.result(
             "camera-microphone.permissions",
-            plugins.camera_microphone.check_permissions(),
+            CameraMicrophone::new().check_permissions(),
         );
-        reporter.result("media", plugins.media.prepare());
-        reporter.result("in-app-purchases", plugins.in_app_purchases.prepare());
-        reporter.result("back-button", plugins.back_button.prepare());
+        reporter.result("media", Media::new().prepare());
+        reporter.result("in-app-purchases", InAppPurchases::new().prepare());
+        reporter.result("back-button", BackButton::new().prepare());
         reporter.result(
             "notifications.permissions",
-            plugins.notifications.check_permissions().await,
+            Notifications::new().check_permissions().await,
         );
-        let running = plugins.updater.current_version();
+        let running = Updater::new().current_version();
         reporter.result(
             "updater",
             running
@@ -181,13 +190,12 @@ fn Harness() -> Element {
         // on a device rather than hidden by the manual buttons' calls.
         reporter.result(
             "clipboard.effect",
-            plugins
-                .clipboard
+            Clipboard::new()
                 .copy_to_clipboard("g3-testbed-effect-clipboard".to_string())
                 .await,
         );
-        reporter.result("external-url.effect", plugins.external_url.prepare());
-        reporter.result("auth.effect", plugins.auth.prepare());
+        reporter.result("external-url.effect", ExternalUrl::new().prepare());
+        reporter.result("auth.effect", Auth::new().prepare());
 
         reporter.milestone("ready", "self-test done, listening for async results");
     });
@@ -212,7 +220,7 @@ fn Harness() -> Element {
     // fails stops, with the failure on screen: an error that comes back at
     // once would come back again at once, and the loop would spin.
     use_future(move || async move {
-        let deep_links = plugins.deep_links;
+        let deep_links = DeepLinks::new();
         loop {
             match deep_links.next_link().await {
                 Ok(url) => reporter.record("deep-links.received", Status::Pass, url),
@@ -225,14 +233,14 @@ fn Harness() -> Element {
     });
 
     use_future(move || async move {
-        let appearance = plugins.appearance;
+        let appearance = SystemAppearance::new();
         while let Some(dark) = appearance.dark_changed().await {
             reporter.record("appearance.changed", Status::Pass, format!("dark: {dark}"));
         }
     });
 
     use_future(move || async move {
-        let notifications = plugins.notifications;
+        let notifications = Notifications::new();
         loop {
             let detail = match notifications.next_event().await {
                 Ok(NotificationEvent::Received { notification }) => {
@@ -253,7 +261,7 @@ fn Harness() -> Element {
     });
 
     use_future(move || async move {
-        let push_notifications = plugins.push_notifications;
+        let push_notifications = PushNotifications::new();
         loop {
             match push_notifications.next_event().await {
                 Ok(PushEvent::Token(token)) => reporter.record(
@@ -278,7 +286,7 @@ fn Harness() -> Element {
     // here is a background refresh that failed, and the stream carries on
     // after it.
     use_future(move || async move {
-        let in_app_purchases = plugins.in_app_purchases;
+        let in_app_purchases = InAppPurchases::new();
         loop {
             let owned = in_app_purchases.next_entitlements().await.map(|owned| {
                 cards::describe_owned(owned.iter().map(|item| item.product_id.as_str()))
@@ -289,7 +297,7 @@ fn Harness() -> Element {
 
     // The updater reports a state, not events, so only a change is news.
     use_future(move || async move {
-        let updater = plugins.updater;
+        let updater = Updater::new();
         let mut seen = UpdaterState::Idle;
         loop {
             let state = updater.state_changed(&seen).await;

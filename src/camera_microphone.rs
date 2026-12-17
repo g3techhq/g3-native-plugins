@@ -13,7 +13,7 @@ unsafe extern "Kotlin" {
 
 #[cfg(target_os = "android")]
 const CAMERA_MICROPHONE_CLASS: &str =
-    "dev.dioxus.g3_native_plugins.camera_microphone.CameraMicrophonePlugin";
+    "net.g3tech.native_plugins.camera_microphone.CameraMicrophonePlugin";
 
 #[cfg(target_os = "android")]
 type CameraMicrophoneHandle = crate::android_bridge::AndroidPlugin;
@@ -83,7 +83,7 @@ pub struct CapturePermissions {
 /// (`docs/callbacks.md`), and the future wakes then with the new state.
 ///
 /// ```rust,ignore
-/// let capture = use_context::<NativePlugins>().camera_microphone;
+/// let capture = CameraMicrophone::new();
 /// spawn(async move {
 ///     let result = async {
 ///         // Ask before the page calls getUserMedia, so a refusal is not a dead end.
@@ -144,7 +144,9 @@ enum Prompt {
 }
 
 impl CameraMicrophone {
-    /// A handle on the process-wide plugin, which is made on first use.
+    /// A handle on the process-wide plugin, which is made on first use. Make
+    /// one wherever it is needed (a component, a handler, `main`, a `#[host]`
+    /// function): every handle reaches the same plugin.
     pub const fn new() -> Self {
         Self
     }

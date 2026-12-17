@@ -11,7 +11,7 @@ unsafe extern "Kotlin" {
 }
 
 #[cfg(all(feature = "deep-links", target_os = "android"))]
-const DEEP_LINKS_CLASS: &str = "dev.dioxus.g3_native_plugins.deep_links.DeepLinksPlugin";
+const DEEP_LINKS_CLASS: &str = "net.g3tech.native_plugins.deep_links.DeepLinksPlugin";
 
 #[cfg(all(feature = "deep-links", target_os = "android"))]
 type DeepLinksHandle = crate::android_bridge::AndroidPlugin;
@@ -62,7 +62,7 @@ unsafe extern "Swift" {
 /// decisions are made:
 ///
 /// ```rust,ignore
-/// let deep_links = use_context::<NativePlugins>().deep_links;
+/// let deep_links = DeepLinks::new();
 ///
 /// use_future(move || async move {
 ///     while let Ok(url) = deep_links.next_link().await {
@@ -73,9 +73,8 @@ unsafe extern "Swift" {
 ///
 /// [`prepare`](DeepLinks::prepare) is worth calling as early as the app can
 /// manage, because on iOS a cold-start link is read from the launch options and
-/// they are only observable before launching finishes. [`DeepLinks::new`] is
-/// public so that can happen ahead of the plugin provider; every handle reads
-/// the same process-wide queue, so a link is never stranded on a handle that
+/// they are only observable before launching finishes: call it in `main`.
+/// Every handle reads the same process-wide queue, so a link is never stranded on a handle that
 /// has since been dropped.
 ///
 /// On Windows and Linux the OS starts the app with the URL as an argument,
@@ -133,12 +132,9 @@ fn plugin() -> Result<&'static DeepLinksHandle, String> {
     )
 ))]
 impl DeepLinks {
-    /// A handle on the process-wide receiver, which is made on first use.
-    ///
-    /// Public, unlike most plugins here, so an app can prepare the native side
-    /// before [`crate::NativePluginsProvider`] exists. The queue is shared
-    /// across handles, so an early handle and the provider's own see the same
-    /// links.
+    /// A handle on the process-wide receiver, which is made on first use. Make
+    /// one wherever it is needed, `main` included, to prepare the native side
+    /// early: the queue is shared, so every handle sees the same links.
     pub const fn new() -> Self {
         Self
     }
@@ -311,6 +307,14 @@ impl AppleAppSiteAssociation {
         format!("{}.{}", self.team_id, self.bundle_id)
     }
 
+    /// Where iOS fetches the file.
+    pub const PATH: &'static str = "/.well-known/apple-app-site-association";
+
+    /// The file to serve, for any server: its path, content type and body.
+    pub fn to_file(&self) -> WellKnownFile {
+        WellKnownFile::json(Self::PATH, &self.to_json())
+    }
+
     /// Render the association as the JSON body to serve at the well-known path.
     pub fn to_json(&self) -> Value {
         json!(
@@ -348,6 +352,14 @@ impl AndroidAssetLinks {
         }
     }
 
+    /// Where Android fetches the file.
+    pub const PATH: &'static str = "/.well-known/assetlinks.json";
+
+    /// The file to serve, for any server: its path, content type and body.
+    pub fn to_file(&self) -> WellKnownFile {
+        WellKnownFile::json(Self::PATH, &self.to_json())
+    }
+
     /// Render the statement list as the JSON body to serve at the well-known path.
     pub fn to_json(&self) -> Value {
         json!(
@@ -355,6 +367,59 @@ impl AndroidAssetLinks {
             "namespace" : "android_app", "package_name" : self.package_name,
             "sha256_cert_fingerprints" : self.sha256_cert_fingerprints } }]
         )
+    }
+}
+
+/// A file a server hosts for the platforms to fetch: where, as what, and what
+/// it says. Serve it from any server at [`path`](Self::path); with the `axum`
+/// feature it is an axum response, and `router()` mounts it.
+///
+/// ```rust,ignore
+/// let file = AndroidAssetLinks::new("com.example.app", [FINGERPRINT]).to_file();
+/// // Any server: GET file.path answers file.body as file.content_type.
+/// // axum, Dioxus fullstack included:
+/// let app = app.merge(file.router());
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WellKnownFile {
+    /// The URL path to serve it at, e.g. `/.well-known/assetlinks.json`.
+    pub path: &'static str,
+    /// The `Content-Type` to serve it with: `application/json`.
+    pub content_type: &'static str,
+    /// The file itself.
+    pub body: String,
+}
+
+impl WellKnownFile {
+    fn json(path: &'static str, body: &Value) -> Self {
+        Self {
+            path,
+            content_type: "application/json",
+            body: body.to_string(),
+        }
+    }
+}
+
+#[cfg(all(feature = "axum", not(target_arch = "wasm32")))]
+impl WellKnownFile {
+    /// An axum router serving the file at its path, to merge into the app's.
+    pub fn router<S: Clone + Send + Sync + 'static>(self) -> axum::Router<S> {
+        let path = self.path;
+        axum::Router::new().route(
+            path,
+            axum::routing::get(move || std::future::ready(self.clone())),
+        )
+    }
+}
+
+#[cfg(all(feature = "axum", not(target_arch = "wasm32")))]
+impl axum::response::IntoResponse for WellKnownFile {
+    fn into_response(self) -> axum::response::Response {
+        (
+            [(axum::http::header::CONTENT_TYPE, self.content_type)],
+            self.body,
+        )
+            .into_response()
     }
 }
 
@@ -377,53 +442,9 @@ pub fn android_asset_links(
     AndroidAssetLinks::new(package_name, sha256_cert_fingerprints).to_json()
 }
 
-/// Define the server route that serves the `apple-app-site-association`
-/// file, so iOS universal links resolve for the given team, bundle, and
-/// paths.
-///
-/// Expands to a `#[get]` handler; call it once in a server module.
-#[macro_export]
-macro_rules! ios_app_site_association_route {
-    (
-        team_id : $team_id:expr, bundle_id : $bundle_id:expr, paths : [$($path:expr),*
-        $(,)?] $(,)?
-    ) => {
-        #[dioxus::prelude::get("/.well-known/apple-app-site-association")] async fn
-        get_apple_app_site_association() -> dioxus::prelude::Result <
-        dioxus_fullstack::Json < serde_json::Value >, dioxus::prelude::StatusCode > {
-        Ok(dioxus_fullstack::Json($crate::deep_links::apple_app_site_association($team_id,
-        $bundle_id, [$($path),*]))) }
-    };
-}
-
-/// Define the server route that serves `assetlinks.json`, so Android App
-/// Links resolve for the given package and signing fingerprints.
-///
-/// Expands to a `#[get]` handler; call it once in a server module.
-#[macro_export]
-macro_rules! android_asset_links_route {
-    (
-        package_name : $package_name:expr, sha256_cert_fingerprints :
-        [$($fingerprint:expr),* $(,)?] $(,)?
-    ) => {
-        #[dioxus::prelude::get("/.well-known/assetlinks.json")] async fn
-        get_android_asset_links() -> dioxus::prelude::Result < dioxus_fullstack::Json <
-        serde_json::Value >, dioxus::prelude::StatusCode > {
-        Ok(dioxus_fullstack::Json($crate::deep_links::android_asset_links($package_name,
-        [$($fingerprint),*]))) }
-    };
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn production_source() -> &'static str {
-        include_str!("mod.rs")
-            .split("#[cfg(test)]")
-            .next()
-            .expect("source should split before tests")
-    }
 
     #[test]
     fn generates_apple_app_site_association() {
@@ -456,15 +477,31 @@ mod tests {
     }
 
     #[test]
-    fn exports_ios_and_android_route_macros() {
-        let source = production_source();
-        assert!(source.contains("macro_rules! ios_app_site_association_route"));
-        assert!(source.contains("macro_rules! android_asset_links_route"));
-        assert!(
-            source
-                .contains("#[dioxus::prelude::get(\"/.well-known/apple-app-site-association\")]",),
+    fn makes_well_known_files() {
+        let apple = AppleAppSiteAssociation::new("TEAM123456", "com.example.App", ["/a"]);
+        let file = apple.to_file();
+        assert_eq!(file.path, "/.well-known/apple-app-site-association");
+        assert_eq!(file.content_type, "application/json");
+        assert_eq!(
+            serde_json::from_str::<Value>(&file.body).expect("the body is JSON"),
+            apple.to_json(),
         );
-        assert!(source.contains("#[dioxus::prelude::get(\"/.well-known/assetlinks.json\")]"),);
-        assert!(source.contains("dioxus_fullstack::Json"));
+        let android = AndroidAssetLinks::new("com.example.App", ["AA:BB"]).to_file();
+        assert_eq!(android.path, "/.well-known/assetlinks.json");
+    }
+
+    #[cfg(all(feature = "axum", not(target_arch = "wasm32")))]
+    #[test]
+    fn serves_a_well_known_file_through_axum() {
+        use axum::response::IntoResponse;
+
+        let file = AndroidAssetLinks::new("com.example.App", ["AA:BB"]).to_file();
+        let _router: axum::Router = file.clone().router();
+        let response = file.into_response();
+        assert_eq!(response.status(), axum::http::StatusCode::OK);
+        assert_eq!(
+            response.headers()[axum::http::header::CONTENT_TYPE],
+            "application/json"
+        );
     }
 }

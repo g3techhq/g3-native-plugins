@@ -6,7 +6,7 @@ plugins {
 }
 
 android {
-    namespace = "dev.dioxus.g3_native_plugins.deep_links"
+    namespace = "net.g3tech.native_plugins.deep_links"
     compileSdk = 34
 
     defaultConfig {

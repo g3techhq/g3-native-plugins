@@ -82,6 +82,12 @@ jobs:
           } >> "$GITHUB_ENV"
       - name: Check Android target
         run: cargo check --target aarch64-linux-android --all-features --features dioxus/hosted
+      - name: Lint Android target with every plugin but hosted-host
+        # Same list as the justfile's `plugins`.
+        run: cargo clippy --target aarch64-linux-android --no-deps --features app-info,appearance,auth,axum,back-button,camera-microphone,clipboard,deep-links,external-url,foreground-service,geolocation,in-app-purchases,media,notifications,push-notifications,safe-area,storage,updater,updater-install -- -D warnings
+      - name: Only hosted-host brings Dioxus
+        # Every plugin is framework-free: Dioxus must not be in the graph.
+        run: "! cargo tree --target aarch64-linux-android -e normal --features app-info,appearance,auth,axum,back-button,camera-microphone,clipboard,deep-links,external-url,foreground-service,geolocation,in-app-purchases,media,notifications,push-notifications,safe-area,storage,updater,updater-install -i dioxus"
       - name: Lint Android testbed
         run: cargo clippy --manifest-path testbed/Cargo.toml --target aarch64-linux-android --all-targets --no-deps -- -D warnings
       - name: Install Java
@@ -133,6 +139,9 @@ jobs:
         run: |
           cargo clippy --target aarch64-apple-ios --all-features --features dioxus/hosted --no-deps -- -D warnings
           cargo clippy --target aarch64-apple-ios --no-deps --features "appearance back-button clipboard external-url media storage" -- -D warnings
+          cargo clippy --target aarch64-apple-ios --no-deps --features app-info,appearance,auth,axum,back-button,camera-microphone,clipboard,deep-links,external-url,foreground-service,geolocation,in-app-purchases,media,notifications,push-notifications,safe-area,storage,updater,updater-install -- -D warnings
+      - name: Lint macOS with every plugin but hosted-host
+        run: cargo clippy --no-deps --features app-info,appearance,auth,axum,back-button,camera-microphone,clipboard,deep-links,external-url,foreground-service,geolocation,in-app-purchases,media,notifications,push-notifications,safe-area,storage,updater,updater-install -- -D warnings
       - name: Swift framework holds only the enabled plugins
         # ITMS-90683: a framework referencing a permission API the app does not
         # use is rejected. Builds the package as dx does for two feature sets.
