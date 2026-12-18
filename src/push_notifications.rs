@@ -161,17 +161,16 @@ impl WireEvent {
 /// ```rust,ignore
 /// // In `main`, before `dioxus::launch`, so a push that launched the app is
 /// // not missed:
-/// let _ = Notifications::new().prepare();
-/// let _ = PushNotifications::new().prepare();
+/// let _ = Notifications.prepare();
+/// let _ = PushNotifications.prepare();
 ///
 /// // Then in a component:
-/// let (notifications, push) = (Notifications::new(), PushNotifications::new());
 /// spawn(async move {
 ///     let result = async {
-///         notifications.request_permissions().await?;
-///         let token = push.register(Some(&FIREBASE_OPTIONS)).await?;
+///         Notifications.request_permissions().await?;
+///         let token = PushNotifications.register(Some(&FIREBASE_OPTIONS)).await?;
 ///         // Send token.token to the server.
-///         while let Ok(event) = push.next_event().await {
+///         while let Ok(event) = PushNotifications.next_event().await {
 ///             match event {
 ///                 PushEvent::Token(token) => { /* it changed: send it again */ }
 ///                 PushEvent::Opened { data, .. } => { /* route on data */ }

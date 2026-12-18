@@ -42,8 +42,7 @@ const APPEARANCE_CLASS: &str = "net.g3tech.native_plugins.appearance.AppearanceP
 /// icons to match the page.
 ///
 /// ```rust,ignore
-/// let appearance = SystemAppearance::new();
-/// if let Some(dark) = appearance.dark() {
+/// if let Some(dark) = SystemAppearance.dark() {
 ///     // e.g. set `color-scheme: dark` or `light` on the root element
 /// }
 /// ```

@@ -359,13 +359,12 @@ pub struct Action {
 /// platforms — the counterpart of Tauri's notification plugin.
 ///
 /// ```rust,ignore
-/// let notifications = Notifications::new();
 /// spawn(async move {
 ///     let result = async {
-///         if notifications.check_permissions().await? != PermissionState::Granted {
-///             notifications.request_permissions().await?;
+///         if Notifications.check_permissions().await? != PermissionState::Granted {
+///             Notifications.request_permissions().await?;
 ///         }
-///         notifications.show(&Notification::new(1, "Round saved").body("18 holes, 72")).await?;
+///         Notifications.show(&Notification::new(1, "Round saved").body("18 holes, 72")).await?;
 ///         Ok::<_, String>(())
 ///     }
 ///     .await;
@@ -376,7 +375,7 @@ pub struct Action {
 ///
 /// // Taps, button presses and foreground deliveries, as they happen:
 /// spawn(async move {
-///     while let Ok(event) = notifications.next_event().await {
+///     while let Ok(event) = Notifications.next_event().await {
 ///         if let NotificationEvent::Action { notification, .. } = event {
 ///             // Route on notification.extra.
 ///         }

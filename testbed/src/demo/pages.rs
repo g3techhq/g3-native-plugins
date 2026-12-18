@@ -18,59 +18,61 @@ fn demo_channel(notifications: g3_native_plugins::Notifications) -> Result<(), S
     })
 }
 
-const CODE_0: &str = r#"let clipboard = Clipboard::new();
-
-clipboard.share(text).await?;
-clipboard.copy_to_clipboard(text)
+const CODE_0: &str = r#"Clipboard.share(text).await?;
+Clipboard.copy_to_clipboard(text)
     .await?;"#;
 const CODE_1: &str = r#"// The system browser, not the WebView
-ExternalUrl::new()
+ExternalUrl
     .open("https://dioxuslabs.com")?;"#;
-const CODE_2: &str = r#"let n = Notifications::new();
-n.request_permissions().await?;
-n.show(&Notification::new(1, title))
+const CODE_2: &str = r#"Notifications
+    .request_permissions().await?;
+Notifications
+    .show(&Notification::new(1, title))
     .await?;
 
-while let Ok(e) = n.next_event().await {
+while let Ok(e) =
+    Notifications.next_event().await
+{
     // a tap, a button, a typed reply
 }"#;
 const CODE_3: &str = r#"// In main, before launch:
-DeepLinks::new().prepare()?;
+DeepLinks.prepare()?;
 
 // Then, anywhere:
 while let Ok(url) =
-    links.next_link().await
+    DeepLinks.next_link().await
 {
     nav.push(route_for(&url));
 }"#;
 const CODE_4: &str = r#"// Only while there is somewhere to go:
-back.set_intercepting(
+BackButton.set_intercepting(
     nav.can_go_back(),
 )?;
 
 // Android's back gesture or an iOS
 // edge swipe: `g3nativeback` on window"#;
 const CODE_5: &str = r#"// From the <video>'s play and pause:
-media.set_playback_active(
+Media.set_playback_active(
     playing, "Big Buck Bunny",
 )?;
 
 // A floating window with just the video
-media.enter_picture_in_picture(16, 9)?;
+Media.enter_picture_in_picture(16, 9)?;
 
 // Title, artist and artwork come from
 // data-* on the [data-g3-media] div."#;
-const CODE_6: &str = r#"let geo = Geolocation::new();
-geo.request_permissions().await?;
+const CODE_6: &str = r#"Geolocation
+    .request_permissions().await?;
 
-let fix = geo
+let fix = Geolocation
     .current_position(options)
     .await?;"#;
-const CODE_7: &str = r#"let cam = capture.request_camera()
-    .await?.camera;
+const CODE_7: &str = r#"let cam = CameraMicrophone
+    .request_camera().await?.camera;
 match cam {
     Granted => start_stream(), // JS
-    Denied => capture.open_settings()?,
+    Denied => CameraMicrophone
+        .open_settings()?,
     _ => {}
 }"#;
 const CODE_8: &str = r#"// Follow the system theme live:

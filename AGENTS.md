@@ -108,8 +108,9 @@ If you could not do one of these, say which and why.
   [docs/callbacks.md](docs/callbacks.md); geolocation is the reference.
 - Every completion notifies, failures included, after the value is stored.
 - Handles are `Copy` with `&self` methods, over one native object per process
-  (`crate::native::Shared`), and made directly (`Geolocation::new()`). They
-  are the whole API: no provider, no context, nothing to install. What a
+  (`crate::native::Shared`), and named directly (`Geolocation`,
+  `SystemAppearance.dark()`): docs and examples use the bare name, though
+  `new()` and `Default` give the same handle. They are the whole API: no provider, no context, nothing to install. What a
   plugin needs done after the page renders (Safe Area's `start`) is a call
   the app makes.
 

@@ -41,13 +41,12 @@ unsafe extern "Swift" {
 /// they finish on the first poll.
 ///
 /// ```rust,ignore
-/// let clipboard = Clipboard::new();
 /// spawn(async move {
 ///     let result = async {
-///         if clipboard.has_share_sheet() {
-///             clipboard.share(text).await?;
+///         if Clipboard.has_share_sheet() {
+///             Clipboard.share(text).await?;
 ///         } else {
-///             clipboard.copy_to_clipboard(text).await?;
+///             Clipboard.copy_to_clipboard(text).await?;
 ///             // say "Link copied"
 ///         }
 ///         Ok::<_, String>(())

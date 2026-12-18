@@ -92,9 +92,8 @@ fn is_oauth_client_id(client_id: &str) -> bool {
 ///   flow does not exist on this platform.
 ///
 /// ```rust,ignore
-/// let auth = Auth::new();
 /// spawn(async move {
-///     match auth.sign_in_with_google(GOOGLE_CLIENT_ID).await {
+///     match Auth.sign_in_with_google(GOOGLE_CLIENT_ID).await {
 ///         Ok(Some(id_token)) => { /* send it to the server */ }
 ///         Ok(None) => { /* the user cancelled */ }
 ///         Err(error) => { /* show it */ }

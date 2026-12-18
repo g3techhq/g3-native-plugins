@@ -83,19 +83,18 @@ pub struct CapturePermissions {
 /// (`docs/callbacks.md`), and the future wakes then with the new state.
 ///
 /// ```rust,ignore
-/// let capture = CameraMicrophone::new();
 /// spawn(async move {
 ///     let result = async {
 ///         // Ask before the page calls getUserMedia, so a refusal is not a dead end.
-///         let state = match capture.check_permissions()?.camera {
+///         let state = match CameraMicrophone.check_permissions()?.camera {
 ///             PermissionState::Prompt | PermissionState::PromptWithRationale => {
-///                 capture.request_camera().await?.camera
+///                 CameraMicrophone.request_camera().await?.camera
 ///             }
 ///             state => state,
 ///         };
 ///         if state == PermissionState::Denied {
 ///             // Only Settings can undo this.
-///             capture.open_settings()?;
+///             CameraMicrophone.open_settings()?;
 ///         }
 ///         Ok::<_, String>(())
 ///     }

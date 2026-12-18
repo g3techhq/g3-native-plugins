@@ -102,7 +102,7 @@ impl Media {
     /// ```rust,ignore
     /// // A Dioxus app, in `main`: Media is called from components and handlers,
     /// // which is where `eval` finds the page.
-    /// Media::new().set_page_runner(|script| {
+    /// Media.set_page_runner(|script| {
     ///     dioxus::document::eval(script);
     ///     Ok(())
     /// });

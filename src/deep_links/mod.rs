@@ -62,10 +62,9 @@ unsafe extern "Swift" {
 /// decisions are made:
 ///
 /// ```rust,ignore
-/// let deep_links = DeepLinks::new();
 ///
 /// use_future(move || async move {
-///     while let Ok(url) = deep_links.next_link().await {
+///     while let Ok(url) = DeepLinks.next_link().await {
 ///         // Route on the URL however the app wants to.
 ///     }
 /// });

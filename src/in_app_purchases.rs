@@ -237,15 +237,13 @@ pub enum PurchaseState {
 /// answer is stored, and the future wakes then (`docs/callbacks.md`).
 ///
 /// ```rust,ignore
-/// let store = InAppPurchases::new();
-///
 /// // Once, at startup: connects the store and starts the transaction listener.
-/// store.prepare()?;
+/// InAppPurchases.prepare()?;
 ///
 /// // For the life of the app: ownership that arrives on its own.
 /// spawn(async move {
 ///     loop {
-///         match store.next_entitlements().await {
+///         match InAppPurchases.next_entitlements().await {
 ///             Ok(entitlements) => { /* verify, grant, finish */ }
 ///             Err(error) => { /* show it; the next batch still arrives */ }
 ///         }
@@ -255,12 +253,12 @@ pub enum PurchaseState {
 /// // At the point of sale.
 /// spawn(async move {
 ///     let result = async {
-///         let products = store.products(&["pro.monthly".to_string()]).await?;
-///         let entitlements = store.purchase(&products[0].id, None).await?;
+///         let products = InAppPurchases.products(&["pro.monthly".to_string()]).await?;
+///         let entitlements = InAppPurchases.purchase(&products[0].id, None).await?;
 ///         for entitlement in entitlements {
 ///             // Verify entitlement.purchase_token on your server, then grant.
 ///             if entitlement.needs_finishing {
-///                 store.finish(&entitlement.transaction_id, false)?;
+///                 InAppPurchases.finish(&entitlement.transaction_id, false)?;
 ///             }
 ///         }
 ///         Ok::<_, String>(())

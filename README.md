@@ -7,7 +7,7 @@
 
 Native plugins for apps built with Dioxus's `dx`: clipboard and share, Apple and Google sign-in, external URLs, storage, location, purchases, media, notifications and push, updating the installed app, deep links, and more.
 
-Each plugin is a handle you make where you need it and call directly (`Geolocation::new()`, `SystemAppearance.dark()`). There is nothing to install and no context to read, so they work in a component, in `main`, on a thread or in a `#[host]` function. No plugin uses Dioxus itself; see [Dioxus](#dioxus).
+Each plugin is a handle you make where you need it and call directly (`Clipboard.copy_to_clipboard(..)`, `SystemAppearance.dark()`). There is nothing to install and no context to read, so they work in a component, in `main`, on a thread or in a `#[host]` function. No plugin uses Dioxus itself; see [Dioxus](#dioxus).
 
 The Cargo package is `g3-native-plugins`; the Rust crate name is `g3_native_plugins`.
 
@@ -120,8 +120,7 @@ reports a neutral state, as the plugin's docs say. Each handle's
 checking the target:
 
 ```rust,ignore
-let geolocation = Geolocation::new();
-if geolocation.is_supported() {
+if Geolocation.is_supported() {
     // show "Find courses near me"
 }
 ```
@@ -274,18 +273,21 @@ the camera, microphone and geolocation sections.
 ## Using the plugins
 
 Each plugin is a handle: a `Copy` value whose methods reach one process-wide
-native object, made the first time any handle uses it. Make one wherever it
-is needed; every handle of a plugin is the same plugin:
+native object, made the first time any handle uses it. A handle holds
+nothing, so its name is the value, as with the standard library's
+`std::alloc::System`; use it wherever it is needed, and every use reaches the
+same plugin:
 
 ```rust,ignore
 use g3_native_plugins::{Clipboard, SystemAppearance};
 
 let dark = SystemAppearance.dark();
-Clipboard::new().copy_to_clipboard("Invite copied".to_string()).await?;
+Clipboard.copy_to_clipboard("Invite copied".to_string()).await?;
 ```
 
-There is nothing to install first. A few plugins have a `prepare()` worth
-calling early in `main`, because what they receive can arrive during launch
+`Clipboard::new()` and `Clipboard::default()` give the same handle, for code
+that wants a constructor. There is nothing to install first. A few plugins
+have a `prepare()` worth calling early in `main`, because what they receive can arrive during launch
 (the link or notification that opened the app); their sections say which.
 
 ### Dioxus
@@ -302,11 +304,10 @@ Media's page, the app hands it over; see [Media](#media).
 use dioxus::prelude::*;
 use g3_native_plugins::Clipboard;
 
-let clipboard = Clipboard::new();
 spawn(async move {
     let result = async {
-        clipboard.copy_to_clipboard("Invite copied".to_string()).await?;
-        clipboard.share("Join my game".to_string()).await?;
+        Clipboard.copy_to_clipboard("Invite copied".to_string()).await?;
+        Clipboard.share("Join my game".to_string()).await?;
         Ok::<_, String>(())
     }
     .await;
@@ -351,18 +352,17 @@ spawn(async move {
 Enable the `auth` feature to expose platform auth helpers:
 
 ```rust,ignore
-let auth = Auth::new();
 
 // Both client ids from your own Google Cloud project; the plugin uses the web
 // one on Android and the iOS one on iOS.
 let google = GoogleClientIds::new(GOOGLE_WEB_CLIENT_ID).ios(GOOGLE_IOS_CLIENT_ID);
 
 spawn(async move {
-    let outcome = auth.sign_in_with_google(&google).await;
+    let outcome = Auth.sign_in_with_google(&google).await;
 
     // Or Apple: the sheet on iOS, a Custom Tab on Android (see below).
-    // let outcome = auth.sign_in_with_apple(&server_state, &server_nonce).await;
-    // let outcome = auth.sign_in_with_apple_in_browser(&start_url, &return_url).await;
+    // let outcome = Auth.sign_in_with_apple(&server_state, &server_nonce).await;
+    // let outcome = Auth.sign_in_with_apple_in_browser(&start_url, &return_url).await;
 
     match outcome {
         Ok(Some(credential)) => {
@@ -473,8 +473,7 @@ WebView reports it correctly too). Make the page follow it with
 `color-scheme`, which is what CSS `light-dark()` resolves against:
 
 ```rust,ignore
-let appearance = SystemAppearance::new();
-if let Some(dark) = appearance.dark() {
+if let Some(dark) = SystemAppearance.dark() {
     // e.g. set `color-scheme: dark` or `light` on the root element
 }
 ```
@@ -518,7 +517,7 @@ the bars. Call `start()` once the page has rendered:
 
 ```rust,ignore
 use_effect(|| {
-    let _ = SafeArea::new().start();
+    let _ = SafeArea.start();
 });
 ```
 
@@ -536,16 +535,14 @@ set on iOS or the web**, and `set_bars_hidden` does nothing. Read them with
 Hidden bars report no inset, so hiding them gives the page the whole screen:
 
 ```rust,ignore
-let safe_area = SafeArea::new();
 // A swipe from the edge shows the bars for a moment.
-safe_area.set_bars_hidden(true)?;
+SafeArea.set_bars_hidden(true)?;
 ```
 
 ## External URLs
 
 ```rust,ignore
-let external_url = ExternalUrl::new();
-external_url.open("https://example.com")?;
+ExternalUrl.open("https://example.com")?;
 ```
 
 Android and iOS hand the URL to the system. Windows, macOS and Linux hand it
@@ -558,11 +555,10 @@ call answers at once; the app does not hear what became of the URL.
 ## Storage
 
 ```rust,ignore
-let storage = KeyValueStore::new();
 
-storage.set("session", &token)?;
-let token = storage.get("session")?;
-storage.remove("session")?;
+KeyValueStore.set("session", &token)?;
+let token = KeyValueStore.get("session")?;
+KeyValueStore.remove("session")?;
 ```
 
 ### Clearing it when an account is deleted
@@ -589,8 +585,8 @@ name ambiguous and fail to compile.
 
 Synchronous, unlike most plugins here, because every store is: a Keychain
 lookup and a `SharedPreferences` read are ordinary in-process work and there is
-nothing to wait for. `KeyValueStore::new()` works before `dioxus::launch`, and
-reads the same store as the context's handle.
+nothing to wait for. `KeyValueStore` works before `dioxus::launch`, and
+every use reads the same store.
 
 For a small retry checkpoint that must be written before acknowledging external
 work, use `set_durable(key, value)`. Android waits for the encrypted preferences
@@ -704,20 +700,19 @@ The plugin covers what JavaScript cannot reach:
 ```rust,ignore
 use g3_native_plugins::{CameraMicrophone, PermissionState};
 
-let capture = CameraMicrophone::new();
 
 spawn(async move {
     let result = async {
-        let state = match capture.check_permissions()?.camera {
+        let state = match CameraMicrophone.check_permissions()?.camera {
             // Ask at a moment you chose, not mid-stream.
             PermissionState::Prompt | PermissionState::PromptWithRationale => {
-                capture.request_camera().await?.camera
+                CameraMicrophone.request_camera().await?.camera
             }
             state => state,
         };
         match state {
             // Neither platform will prompt again. Settings is the only way back.
-            PermissionState::Denied => capture.open_settings()?,
+            PermissionState::Denied => CameraMicrophone.open_settings()?,
             PermissionState::Granted => { /* start the stream from JS */ }
             // Dismissed without an answer.
             _ => {}
@@ -758,15 +753,14 @@ WebKit configures the session itself when nothing else has claimed it.
 ## In-App Purchases
 
 ```rust,ignore
-let store = InAppPurchases::new();
 
 // At startup. Not at the point of sale — see below.
-store.prepare()?;
+InAppPurchases.prepare()?;
 
 // For the life of the app: ownership that no request asked for.
 spawn(async move {
     loop {
-        match store.next_entitlements().await {
+        match InAppPurchases.next_entitlements().await {
             Ok(entitlements) => { /* verify, grant, finish */ }
             Err(error) => { /* a background refresh failed; the next batch still comes */ }
         }
@@ -776,12 +770,12 @@ spawn(async move {
 // At the point of sale.
 spawn(async move {
     let result = async {
-        let products = store.products(&["pro.monthly".to_string()]).await?;
-        let entitlements = store.purchase(&products[0].id, None).await?;
+        let products = InAppPurchases.products(&["pro.monthly".to_string()]).await?;
+        let entitlements = InAppPurchases.purchase(&products[0].id, None).await?;
         for entitlement in entitlements {
             // Verify entitlement.purchase_token on your server, then grant.
             if entitlement.needs_finishing {
-                store.finish(&entitlement.transaction_id, false)?;
+                InAppPurchases.finish(&entitlement.transaction_id, false)?;
             }
         }
         Ok::<_, String>(())
@@ -875,17 +869,16 @@ Then ask at runtime, which Android requires separately from declaring it:
 ```rust,ignore
 use g3_native_plugins::{Geolocation, PermissionState, PositionOptions};
 
-let geolocation = Geolocation::new();
 
 spawn(async move {
     let result = async {
         // Resolves once the user has answered the prompt.
-        let permissions = geolocation.request_permissions().await?;
+        let permissions = Geolocation.request_permissions().await?;
         if permissions.location == PermissionState::Granted
             || permissions.coarse_location == PermissionState::Granted
         {
             // Resolves with a fix, or an error once `timeout` passes.
-            let position = geolocation.current_position(PositionOptions::default()).await?;
+            let position = Geolocation.current_position(PositionOptions::default()).await?;
             println!("{}, {}", position.coords.latitude, position.coords.longitude);
         }
         Ok::<_, String>(())
@@ -957,7 +950,7 @@ use g3_native_plugins::DeepLinks;
 
 fn main() {
     // As early as possible: see the cold-start note below.
-    let _ = DeepLinks::new().prepare();
+    let _ = DeepLinks.prepare();
     dioxus::launch(App);
 }
 ```
@@ -965,10 +958,9 @@ fn main() {
 Then await links wherever routing decisions are made:
 
 ```rust,ignore
-let deep_links = DeepLinks::new();
 
 use_future(move || async move {
-    while let Ok(url) = deep_links.next_link().await {
+    while let Ok(url) = DeepLinks.next_link().await {
         // Route on the URL however the app wants to.
     }
 });
@@ -1017,9 +1009,8 @@ named pipe on Windows) and exits, so call `prepare()` first thing in `main`,
 as above. Tell the desktop which schemes the app handles once at startup:
 
 ```rust,ignore
-let deep_links = DeepLinks::new();
-deep_links.register_schemes(&["myapp"])?; // per-user registry, or a .desktop entry
-deep_links.prepare()?;
+DeepLinks.register_schemes(&["myapp"])?; // per-user registry, or a .desktop entry
+DeepLinks.prepare()?;
 ```
 
 `register_schemes` does nothing on the other platforms, where the build
@@ -1111,12 +1102,11 @@ available directly:
 use dioxus::prelude::*;
 use g3_native_plugins::BackButton;
 
-let back = BackButton::new();
 let navigator = use_navigator();
 
 // Re-run wherever the route changes.
 use_effect(move || {
-    let _ = back.set_intercepting(navigator.can_go_back());
+    let _ = BackButton.set_intercepting(navigator.can_go_back());
 });
 ```
 
@@ -1140,11 +1130,10 @@ same reason the plugin avoids `history.back()`.
 ## Media
 
 ```rust,ignore
-let media = Media::new();
-media.prepare()?;
-media.set_playback_active(true, "Episode 4")?;
-media.enter_picture_in_picture(16, 9)?;
-media.set_orientation("landscape")?;
+Media.prepare()?;
+Media.set_playback_active(true, "Episode 4")?;
+Media.enter_picture_in_picture(16, 9)?;
+Media.set_orientation("landscape")?;
 ```
 
 The plugins find the player through the page: mark the `<video>` itself, or an
@@ -1214,13 +1203,13 @@ page runner once, in `main`:
 ```rust,ignore
 // A Dioxus app. Media is called from components and handlers, which is
 // where `eval` finds the page.
-Media::new().set_page_runner(|script| {
+Media.set_page_runner(|script| {
     dioxus::document::eval(script);
     Ok(())
 });
 
 // wry, through the thread that owns the WebView:
-Media::new().set_page_runner(move |script| {
+Media.set_page_runner(move |script| {
     proxy
         .send_event(AppEvent::Evaluate(script.to_string()))
         .map_err(|error| error.to_string())
@@ -1252,20 +1241,18 @@ use g3_native_plugins::{Notification, NotificationEvent, Notifications, Permissi
 fn main() {
     // Early: a tap that launched the app is delivered during launch, and only
     // to a listener already in place.
-    let _ = Notifications::new().prepare();
+    let _ = Notifications.prepare();
     dioxus::launch(App);
 }
 
-let notifications = Notifications::new();
-
 spawn(async move {
     let result = async {
-        if notifications.check_permissions().await? != PermissionState::Granted {
+        if Notifications.check_permissions().await? != PermissionState::Granted {
             // Resolves once the user has answered.
-            notifications.request_permissions().await?;
+            Notifications.request_permissions().await?;
         }
-        notifications.show(&Notification::new(1, "Round saved").body("18 holes, 72")).await?;
-        notifications
+        Notifications.show(&Notification::new(1, "Round saved").body("18 holes, 72")).await?;
+        Notifications
             .show(
                 &Notification::new(2, "Tee time in 30 minutes")
                     .extra("route", "/games/7")
@@ -1282,7 +1269,7 @@ spawn(async move {
 
 // Taps, button presses and foreground deliveries, as they happen:
 spawn(async move {
-    while let Ok(event) = notifications.next_event().await {
+    while let Ok(event) = Notifications.next_event().await {
         if let NotificationEvent::Action { action_id, notification, .. } = event {
             // action_id is "tap" for the notification itself, else a button id.
         }
@@ -1363,18 +1350,17 @@ notification of a foreground service, which keeps the app running, so
 ```rust,ignore
 // From something the user did in the app: Android 12+ refuses to start a
 // foreground service from the background.
-let notifications = Notifications::new();
-notifications.create_channel(&Channel {
+Notifications.create_channel(&Channel {
     id: "session".into(),
     name: "Session".into(),
     importance: Importance::Low,
     ..Channel::default()
 })?;
 let ongoing = Notification::new(1, "Living room TV").body("Ad break, 1:42").channel("session").action_type("remote");
-notifications.start_foreground(&ongoing)?;
+Notifications.start_foreground(&ongoing)?;
 // Later, from the background too: the same id updates it in place.
-notifications.start_foreground(&ongoing.clone().body("Show"))?;
-notifications.stop_foreground()?;
+Notifications.start_foreground(&ongoing.clone().body("Show"))?;
+Notifications.stop_foreground()?;
 ```
 
 The notification cannot be swiped away, and its buttons leave it up. Swiping
@@ -1417,8 +1403,8 @@ nothing else changes.
 use g3_native_plugins::{FirebaseOptions, Notifications, PushEvent, PushNotifications};
 
 fn main() {
-    let _ = Notifications::new().prepare();
-    let _ = PushNotifications::new().prepare();
+    let _ = Notifications.prepare();
+    let _ = PushNotifications.prepare();
     dioxus::launch(App);
 }
 
@@ -1430,15 +1416,13 @@ let firebase = FirebaseOptions {
     sender_id: "1234567890".into(),
 };
 
-let (notifications, push) = (Notifications::new(), PushNotifications::new());
-
 spawn(async move {
     let result = async {
-        notifications.request_permissions().await?;
+        Notifications.request_permissions().await?;
         // Resolves once APNs or FCM hands the token over, or with the refusal.
-        let token = push.register(Some(&firebase)).await?;
+        let token = PushNotifications.register(Some(&firebase)).await?;
         /* send token.service + token.token to your server */
-        while let Ok(event) = push.next_event().await {
+        while let Ok(event) = PushNotifications.next_event().await {
             match event {
                 PushEvent::Token(token) => { /* it changed: send it again */ }
                 PushEvent::Message { data, title, body } => { /* arrived in the foreground, or data-only */ }
@@ -1537,7 +1521,7 @@ use g3_native_plugins::{Updater, UpdaterConfig, UpdaterState};
 const UPDATER_PUBLIC_KEY: &str = "RWQ...";
 
 fn main() {
-    let _ = Updater::new().configure(
+    let _ = Updater.configure(
         UpdaterConfig::new(UPDATER_PUBLIC_KEY, env!("CARGO_PKG_VERSION"))
             .endpoint("https://updates.example.com/latest.json"),
     );
@@ -1545,24 +1529,23 @@ fn main() {
 }
 
 // In a component: follow the state as it changes.
-let updater = Updater::new();
-let mut state = use_signal(|| updater.state());
+let mut state = use_signal(|| Updater.state());
 use_future(move || async move {
     loop {
         let seen = state.peek().clone();
-        state.set(updater.state_changed(&seen).await);
+        state.set(Updater.state_changed(&seen).await);
     }
 });
 
 // From a handler: start a step. Each returns at once and reports through
 // the state.
-let _ = updater.start_check();
+let _ = Updater.start_check();
 
 // And render from `state()`:
 match state() {
-    UpdaterState::Available(update) => { /* offer it, then */ let _ = updater.start_download(); }
+    UpdaterState::Available(update) => { /* offer it, then */ let _ = Updater.start_download(); }
     UpdaterState::Downloading { progress, .. } => { /* progress.bytes_done / bytes_total */ }
-    UpdaterState::Ready(update) => { /* offer to install, then */ let _ = updater.install(); }
+    UpdaterState::Ready(update) => { /* offer to install, then */ let _ = Updater.install(); }
     UpdaterState::NeedsPermission(_) => { /* Android settings are open; install() again on return */ }
     UpdaterState::Installing(_) => { /* the system has it */ }
     UpdaterState::Failed(error) => { /* nothing was installed */ }
@@ -1576,7 +1559,7 @@ download progress a few times a second, the result, and on Android the system
 installer's answer. In a hosted page the state is the host's, delivered by its
 event stream; in a browser it never changes.
 
-Every `Updater` handle shares one process-wide state, so `Updater::new()`
+Every `Updater` handle shares one process-wide state, so `Updater` used
 anywhere is the same updater.
 
 `install()` on Windows, macOS and Linux **ends the process** once the new

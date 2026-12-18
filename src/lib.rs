@@ -11,7 +11,7 @@
 //! use g3_native_plugins::{Geolocation, SystemAppearance};
 //!
 //! let dark = SystemAppearance.dark();
-//! let position = Geolocation::new().current_position(Default::default()).await;
+//! let position = Geolocation.current_position(Default::default()).await;
 //! ```
 //!
 //! Handles are `Copy` and free to make: every one reaches the same

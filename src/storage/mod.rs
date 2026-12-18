@@ -49,13 +49,12 @@ unsafe extern "Swift" {
 /// is readable by any script on the origin — see below.
 ///
 /// ```rust,ignore
-/// let storage = KeyValueStore::new();
 ///
-/// storage.set("session", &token)?;
-/// if let Some(token) = storage.get("session")? {
+/// KeyValueStore.set("session", &token)?;
+/// if let Some(token) = KeyValueStore.get("session")? {
 ///     // Use it.
 /// }
-/// storage.remove("session")?;
+/// KeyValueStore.remove("session")?;
 /// ```
 ///
 /// Unlike most plugins here these calls are synchronous, because every store

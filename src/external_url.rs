@@ -28,8 +28,7 @@ unsafe extern "Swift" {
 /// the scheme.
 ///
 /// ```rust,ignore
-/// let external_url = ExternalUrl::new();
-/// external_url.open("https://example.com")?;
+/// ExternalUrl.open("https://example.com")?;
 /// ```
 ///
 /// Android and iOS hand the URL to the system. Windows, macOS and Linux hand it

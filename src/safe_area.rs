@@ -12,7 +12,7 @@
 //! as `var(--g3-safe-area-top, env(safe-area-inset-top))`.
 //!
 //! Call [`SafeArea::start`] once the page has rendered, from an effect in the
-//! root component: `use_effect(|| { let _ = SafeArea::new().start(); })`. A
+//! root component: `use_effect(|| { let _ = SafeArea.start(); })`. A
 //! hosted page forwards both calls to its host, whose WebView is the one with
 //! the insets.
 

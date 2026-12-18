@@ -126,13 +126,12 @@ pub enum LocationState {
 /// and nothing polls.
 ///
 /// ```rust,ignore
-/// let geolocation = Geolocation::new();
 /// spawn(async move {
 ///     let result = async {
-///         if geolocation.check_permissions()?.location != PermissionState::Granted {
-///             geolocation.request_permissions().await?;
+///         if Geolocation.check_permissions()?.location != PermissionState::Granted {
+///             Geolocation.request_permissions().await?;
 ///         }
-///         let position = geolocation.current_position(PositionOptions::default()).await?;
+///         let position = Geolocation.current_position(PositionOptions::default()).await?;
 ///         println!("{}, {}", position.coords.latitude, position.coords.longitude);
 ///         Ok::<_, String>(())
 ///     }

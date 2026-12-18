@@ -254,20 +254,19 @@ mod shared {
 /// for this platform, verifies its minisign signature, and installs it.
 ///
 /// ```rust,ignore
-/// let updater = Updater::new();
-/// updater.configure(
+/// Updater.configure(
 ///     UpdaterConfig::new(UPDATER_PUBLIC_KEY, env!("CARGO_PKG_VERSION"))
 ///         .endpoint("https://updates.example.com/{{target}}/{{arch}}/{{current_version}}"),
 /// )?;
-/// updater.start_check()?;
+/// Updater.start_check()?;
 /// // ...then follow the state as it changes:
 /// spawn(async move {
-///     let mut state = updater.state();
+///     let mut state = Updater.state();
 ///     loop {
-///         state = updater.state_changed(&state).await;
+///         state = Updater.state_changed(&state).await;
 ///         match &state {
-///             UpdaterState::Available(_) => { let _ = updater.start_download(); }
-///             UpdaterState::Ready(_) => { /* offer it, then */ let _ = updater.install(); }
+///             UpdaterState::Available(_) => { let _ = Updater.start_download(); }
+///             UpdaterState::Ready(_) => { /* offer it, then */ let _ = Updater.install(); }
 ///             _ => {}
 ///         }
 ///     }
@@ -278,7 +277,7 @@ mod shared {
 /// `async fn`s of their own: a download passes through many states on its
 /// way to [`UpdaterState::Ready`], and a UI wants each of them.
 ///
-/// Every handle shares one process-wide state, so `Updater::new()` anywhere
+/// Every handle shares one process-wide state, so `Updater` used anywhere
 /// is the same updater.
 ///
 /// Nothing is installed that the configured key did not sign: the signature
