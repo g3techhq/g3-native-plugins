@@ -51,11 +51,12 @@ impl State {
         feature = "appearance",
         feature = "app-info",
         feature = "auth",
+        feature = "media",
         feature = "updater"
     )),
     expect(
         dead_code,
-        reason = "only the appearance, app-info, auth and updater plugins read values"
+        reason = "only the appearance, app-info, auth, media and updater plugins read values"
     )
 )]
 pub(crate) fn value(key: &str) -> Option<Value> {

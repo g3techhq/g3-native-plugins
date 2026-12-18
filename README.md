@@ -176,7 +176,9 @@ connect it to the host's native code:
   Deep Links, Clipboard, External URL, the Updater, App Info and Auth (Google and
   Apple sign-in) send their calls to the host. A call returns at once; the host runs it. What the page reads
   synchronously (dark mode, the updater's state and version) comes from the
-  host's snapshot, kept current by its event stream.
+  host's snapshot, kept current by its event stream. Under a desktop host,
+  Media's calls stay in the page, whose Media Session is the desktop's media
+  controls.
 - `hosted-host`, on the Android, iOS or desktop app: registers the routes
   and the page's starting state with `dioxus-hosted`, which mounts them; the
   app writes nothing for it beyond turning on the fork's `dioxus/hosted`
@@ -1225,7 +1227,8 @@ Media::new().set_page_runner(move |script| {
 });
 ```
 
-Until one is set, the desktop calls answer `Err`.
+Until one is set, the desktop calls answer `Err`. A hosted app needs no
+runner: under a desktop host the page runs Media itself.
 
 Android holds CPU and Wi-Fi wake locks while playback is active, including
 buffering. Pause releases the locks immediately, even while the foreground

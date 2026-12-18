@@ -44,9 +44,10 @@ const MEDIA_PLUGIN_CLASS: &str = "net.g3tech.native_plugins.media.MediaPlugin";
 /// Session API (the system's media controls, filled from the same `data-*`
 /// attributes), picture-in-picture, Screen Orientation and the Fullscreen API,
 /// and the page gets the same `g3mediapictureinpicturechange` event. On
-/// desktop the calls reach the page through Dioxus, so make them from a
-/// component or a handler. In a hosted page, every call goes to the host's
-/// media session.
+/// desktop the calls reach the page through the app's page runner (see
+/// [`set_page_runner`](Self::set_page_runner)). A hosted page sends every
+/// call to its host's media session on Android and iOS, and runs them itself
+/// under a desktop host, whose page they are; neither needs a runner.
 ///
 /// The controls reach the page as events on the player, not Rust, so nothing
 /// here waits on the native side. Every handle drives the one native plugin
@@ -110,7 +111,8 @@ impl Media {
     /// Anything else passes wry's `WebView::evaluate_script`, or a message to
     /// the thread that owns the WebView. Until one is set, desktop calls
     /// answer `Err`. Setting it again replaces it. Inert on other targets,
-    /// whose native side finds the page itself.
+    /// whose native side finds the page itself, and not needed in a hosted
+    /// app, whose page runs Media itself under a desktop host.
     pub fn set_page_runner(&self, runner: impl Fn(&str) -> Result<(), String> + Send + 'static) {
         #[cfg(desktop)]
         desktop::set_runner(Box::new(runner));
@@ -138,10 +140,13 @@ impl Media {
 
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         {
-            crate::forward_to_host!("media", "prepare", {});
-            #[cfg(any(all(target_arch = "wasm32", not(feature = "hosted-page")), desktop))]
+            crate::forward_to_host!(unless runs_in_page(); "media", "prepare", {});
+            #[cfg(any(target_arch = "wasm32", desktop))]
             return page_call("prepare", serde_json::json!({}));
-            #[allow(unreachable_code, reason = "A hosted page has already returned.")]
+            #[allow(
+                unreachable_code,
+                reason = "The page and desktop have already returned."
+            )]
             Ok(())
         }
     }
@@ -181,10 +186,13 @@ impl Media {
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         {
             let _ = (width, height);
-            crate::forward_to_host!("media", "enter_picture_in_picture", { "width": width, "height": height });
-            #[cfg(any(all(target_arch = "wasm32", not(feature = "hosted-page")), desktop))]
+            crate::forward_to_host!(unless runs_in_page(); "media", "enter_picture_in_picture", { "width": width, "height": height });
+            #[cfg(any(target_arch = "wasm32", desktop))]
             return page_call("pip", serde_json::json!({}));
-            #[allow(unreachable_code, reason = "A hosted page has already returned.")]
+            #[allow(
+                unreachable_code,
+                reason = "The page and desktop have already returned."
+            )]
             Ok(())
         }
     }
@@ -209,13 +217,16 @@ impl Media {
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         {
             let _ = &orientation;
-            crate::forward_to_host!("media", "set_orientation", { "orientation": orientation });
-            #[cfg(any(all(target_arch = "wasm32", not(feature = "hosted-page")), desktop))]
+            crate::forward_to_host!(unless runs_in_page(); "media", "set_orientation", { "orientation": orientation });
+            #[cfg(any(target_arch = "wasm32", desktop))]
             return page_call(
                 "orientation",
                 serde_json::json!({ "orientation": orientation }),
             );
-            #[allow(unreachable_code, reason = "A hosted page has already returned.")]
+            #[allow(
+                unreachable_code,
+                reason = "The page and desktop have already returned."
+            )]
             Ok(())
         }
     }
@@ -239,10 +250,13 @@ impl Media {
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         {
             let _ = hidden;
-            crate::forward_to_host!("media", "set_system_bars_hidden", { "hidden": hidden });
-            #[cfg(any(all(target_arch = "wasm32", not(feature = "hosted-page")), desktop))]
+            crate::forward_to_host!(unless runs_in_page(); "media", "set_system_bars_hidden", { "hidden": hidden });
+            #[cfg(any(target_arch = "wasm32", desktop))]
             return page_call("bars", serde_json::json!({ "hidden": hidden }));
-            #[allow(unreachable_code, reason = "A hosted page has already returned.")]
+            #[allow(
+                unreachable_code,
+                reason = "The page and desktop have already returned."
+            )]
             Ok(())
         }
     }
@@ -274,13 +288,16 @@ impl Media {
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         {
             let _ = (active, &title);
-            crate::forward_to_host!("media", "set_playback_active", { "active": active, "title": title });
-            #[cfg(any(all(target_arch = "wasm32", not(feature = "hosted-page")), desktop))]
+            crate::forward_to_host!(unless runs_in_page(); "media", "set_playback_active", { "active": active, "title": title });
+            #[cfg(any(target_arch = "wasm32", desktop))]
             return page_call(
                 "playback",
                 serde_json::json!({ "active": active, "title": title }),
             );
-            #[allow(unreachable_code, reason = "A hosted page has already returned.")]
+            #[allow(
+                unreachable_code,
+                reason = "The page and desktop have already returned."
+            )]
             Ok(())
         }
     }
@@ -300,19 +317,30 @@ impl Media {
 
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         {
-            crate::forward_to_host!("media", "clear_playback", {});
-            #[cfg(any(all(target_arch = "wasm32", not(feature = "hosted-page")), desktop))]
+            crate::forward_to_host!(unless runs_in_page(); "media", "clear_playback", {});
+            #[cfg(any(target_arch = "wasm32", desktop))]
             return page_call("clear", serde_json::json!({}));
-            #[allow(unreachable_code, reason = "A hosted page has already returned.")]
+            #[allow(
+                unreachable_code,
+                reason = "The page and desktop have already returned."
+            )]
             Ok(())
         }
     }
 }
 
+/// Whether a hosted page runs its media calls itself rather than sending them
+/// to its host. A desktop host says so: its media controls are the page's own
+/// Media Session, and the page is the WebView the host cannot reach.
+#[cfg(all(feature = "hosted-page", target_arch = "wasm32"))]
+fn runs_in_page() -> bool {
+    crate::hosted::page::value("media.in_page") == Some(serde_json::Value::Bool(true))
+}
+
 /// `window.__g3media`, the page side of the browser and desktop builds: the
 /// player is found the way the native plugins find it, and the system's media
 /// controls drive it the same way. A function body that returns the object.
-#[cfg(any(all(target_arch = "wasm32", not(feature = "hosted-page")), desktop))]
+#[cfg(any(target_arch = "wasm32", desktop))]
 const PAGE_SCRIPT: &str = r#"
       if (window.__g3media) return window.__g3media;
       const player = () => document.querySelector('[data-g3-media] video, video[data-g3-media]');
@@ -391,14 +419,14 @@ const PAGE_SCRIPT: &str = r#"
       return media;
     "#;
 
-#[cfg(all(target_arch = "wasm32", not(feature = "hosted-page")))]
+#[cfg(target_arch = "wasm32")]
 use web::call as page_call;
 
 #[cfg(desktop)]
 use desktop::call as page_call;
 
 /// The browser's media APIs, behind one script installed on first use.
-#[cfg(all(target_arch = "wasm32", not(feature = "hosted-page")))]
+#[cfg(target_arch = "wasm32")]
 mod web {
     use wasm_bindgen::JsCast;
 

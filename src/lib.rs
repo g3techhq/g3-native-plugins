@@ -112,9 +112,18 @@ pub mod deep_links;
 pub mod permissions;
 
 /// In the hosted page, sends a plugin call to the host and returns `Ok(())`
-/// from the enclosing method; elsewhere it expands to nothing.
+/// from the enclosing method; elsewhere it expands to nothing. With
+/// `unless <condition>;` first, the page keeps the call, and goes on past the
+/// macro, whenever the condition holds.
 #[allow(unused_macros, reason = "Used by the plugin features that forward.")]
 macro_rules! forward_to_host {
+    (unless $page_keeps:expr; $plugin:literal, $method:literal, $args:tt) => {
+        #[cfg(all(feature = "hosted-page", target_arch = "wasm32"))]
+        if !$page_keeps {
+            crate::hosted::page::command($plugin, $method, serde_json::json!($args));
+            return Ok(());
+        }
+    };
     ($plugin:literal, $method:literal, $args:tt) => {
         #[cfg(all(feature = "hosted-page", target_arch = "wasm32"))]
         {

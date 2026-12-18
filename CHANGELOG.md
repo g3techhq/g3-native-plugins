@@ -4,6 +4,15 @@ All notable changes to `g3-native-plugins` are documented here. The format follo
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- Media in a hosted desktop app. The calls went to the host, which has no way
+  into the page, so they answered `Err`; a desktop host now has the page run
+  them itself, through its own Media Session. Android and iOS hosts are
+  unchanged.
+
 ## [0.7.0] - 2026-12-17
 
 Each plugin is now just its handle (`Geolocation::new()`,

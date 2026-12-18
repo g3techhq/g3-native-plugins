@@ -54,3 +54,23 @@ fn hosted_page_calls_match_the_host_routes() {
     assert!(host.contains("\"appearance.dark\""));
     assert!(include_str!("../appearance.rs").contains("value(\"appearance.dark\")"));
 }
+
+/// A desktop host tells its page to run Media itself, since the host cannot
+/// reach the page, and the page keeps every Media call when told.
+#[test]
+fn a_desktop_host_leaves_media_to_the_page() {
+    let host = production_source(include_str!("../hosted/host.rs"));
+    let media = production_source(include_str!("../media.rs"));
+    assert!(host.contains(
+        "#[cfg(all(feature = \"media\", desktop))]\n    values.insert(\"media.in_page\".into(), json!(true));"
+    ));
+    assert!(media.contains("value(\"media.in_page\") == Some(serde_json::Value::Bool(true))"));
+    let forwards = media.matches("forward_to_host!(").count();
+    assert_eq!(forwards, 6);
+    assert_eq!(
+        media
+            .matches("forward_to_host!(unless runs_in_page(); \"media\"")
+            .count(),
+        forwards
+    );
+}

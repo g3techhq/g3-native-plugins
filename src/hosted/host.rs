@@ -135,8 +135,15 @@ fn values() -> Map<String, Value> {
 
 /// The page's starting state, under `window.__g3host.app.plugins`.
 pub fn startup() -> Value {
-    #[allow(unused_mut, reason = "Only app-info adds to the live values.")]
+    #[allow(
+        unused_mut,
+        reason = "Only app-info and desktop media add to the live values."
+    )]
     let mut values = values();
+    // A desktop host's media controls are the page's own Media Session, and
+    // the host has no way into the page, so the page runs Media itself.
+    #[cfg(all(feature = "media", desktop))]
+    values.insert("media.in_page".into(), json!(true));
     // The installed app does not change while it runs, so only the page's
     // first snapshot carries it.
     #[cfg(feature = "app-info")]
