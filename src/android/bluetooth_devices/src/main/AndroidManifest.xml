@@ -1,0 +1,7 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Android 12+: a runtime permission, for the bonded devices and their
+         names, and for hearing connections (the location recorder's car
+         hint). Before 12, the install-time BLUETOOTH permission covers it. -->
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+</manifest>

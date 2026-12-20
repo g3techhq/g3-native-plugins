@@ -46,12 +46,14 @@ mod swift_product {
         feature = "appearance",
         feature = "auth",
         feature = "back-button",
+        feature = "bluetooth-devices",
         feature = "camera-microphone",
         feature = "clipboard",
         feature = "deep-links",
         feature = "external-url",
         feature = "geolocation",
         feature = "in-app-purchases",
+        feature = "location-recorder",
         feature = "media",
         feature = "notifications",
         feature = "safe-area",
@@ -200,6 +202,14 @@ cfg_if::cfg_if! {
 
     #[cfg(any(target_arch = "wasm32", target_os = "android", target_os = "ios", desktop))]
     #[allow(unused_imports, reason = "The shared facade exposes imports used only by selected platform features.")] pub use external_url::ExternalUrl; }
+}
+cfg_if::cfg_if! {
+    if #[cfg(feature = "location-recorder")] { mod location_recorder;
+    pub use location_recorder::{LocationRecorder, RecordedFix, RecorderConfig, RecorderPermission, RecorderPermissions, RecorderState, RecorderStatus, SCHEMA as LOCATION_RECORDER_SCHEMA}; }
+}
+cfg_if::cfg_if! {
+    if #[cfg(feature = "bluetooth-devices")] { mod bluetooth_devices;
+    pub use bluetooth_devices::{BluetoothDevices, BondedDevice}; }
 }
 cfg_if::cfg_if! {
     if #[cfg(feature = "geolocation")] { mod geolocation;

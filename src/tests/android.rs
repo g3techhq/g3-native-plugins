@@ -22,12 +22,14 @@ fn android_plugins_resolve_classes_through_the_app_loader() {
     for source in [
         include_str!("../auth.rs"),
         include_str!("../back_button.rs"),
+        include_str!("../bluetooth_devices.rs"),
         include_str!("../camera_microphone.rs"),
         CLIPBOARD,
         DEEP_LINKS,
         include_str!("../external_url.rs"),
         GEOLOCATION,
         include_str!("../in_app_purchases.rs"),
+        include_str!("../location_recorder.rs"),
         include_str!("../media.rs"),
         NOTIFICATIONS,
         include_str!("../push_notifications.rs"),
@@ -108,7 +110,7 @@ fn every_jni_loaded_class_has_an_r8_keep_rule() {
         }
         modules += 1;
     }
-    assert_eq!(modules, 18, "a plugin module was added or removed");
+    assert_eq!(modules, 20, "a plugin module was added or removed");
 }
 
 /// Android modules with no class Rust loads: `notifications_foreground`

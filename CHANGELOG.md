@@ -6,6 +6,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `location-recorder`: an always-on location recorder for Android
+  (`LocationRecorder`). A foreground service of type `location` writes GPS
+  fixes and events to a SQLite file the app reads (`LOCATION_RECORDER_SCHEMA`),
+  keeps the GPS off while the device is still, wakes on significant motion or
+  a chosen Bluetooth device connecting, and restarts after a reboot. GPS and
+  passive providers only, never Google's network location. Inert elsewhere.
+- `bluetooth-devices`: the phone's paired Bluetooth devices and the
+  `BLUETOOTH_CONNECT` permission on Android (`BluetoothDevices`), for picking
+  the recorder's trigger device. Inert elsewhere.
+
 ### Changed
 
 - The docs name each handle directly (`Clipboard.copy_to_clipboard(..)`,

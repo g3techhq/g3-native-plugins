@@ -14,6 +14,7 @@ mod handles;
 mod hosted;
 mod in_app_purchases;
 mod ios;
+mod location_recorder;
 mod media;
 mod notifications;
 mod storage;

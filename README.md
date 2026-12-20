@@ -134,6 +134,8 @@ if Geolocation.is_supported() {
 | `auth` | yes | yes | g3-auth | g3-auth | Google and Apple, each optionally bound to a server nonce. `GoogleClientIds` carries the web and iOS client ids, and the plugin uses the right one. Android: Google through Credential Manager; Apple's web sign-in in a Custom Tab, handed back by an App Link (`sign_in_with_apple_in_browser`). iOS: the Sign in with Apple sheet; Google in `ASWebAuthenticationSession` (authorization code + PKCE), never the app's WebView. In a browser, sign-in is a redirect through the app's server, which g3-auth's `GoogleSignIn` and `AppleSignIn` run on every platform; this plugin's calls answer `Err` there. |
 | `external-url` | yes | yes | yes | yes | Opens the system browser, or the app for the URL's scheme. Windows, macOS and Linux use the desktop's own handler, and refuse paths and `file:` URLs. The web opens a new tab. |
 | `geolocation` | yes | yes | yes | yes | Permission prompt and an awaited position fix. A browser uses the Geolocation API (HTTPS only); Windows its location service, under "Let desktop apps access your location"; macOS CoreLocation (`dx` writes the usage string from `[permissions] location`); Linux GeoClue2, whose agent asks on the first position request, so there `request_permissions` asks for a position. |
+| `bluetooth-devices` | yes | no | no | no | Paired Bluetooth devices and the `BLUETOOTH_CONNECT` permission, for picking a device such as a car. See [Location recorder](#location-recorder). |
+| `location-recorder` | yes | no | no | no | Records location all day with the app closed, into a SQLite file the app reads: a `location` foreground service with the GPS off while still, woken by significant motion or a chosen Bluetooth device. GPS and passive providers only. Adds background location and a boot receiver to the manifest. For sideloaded apps (Play restricts background location). |
 | `back-button` | yes | yes | browser's | no | The back *event*, whatever raises it: Android's system back, an iOS left-edge swipe. A browser keeps its own Back. |
 | `deep-links` | yes | yes | router's | yes | Receives the URL a universal link, App Link, or custom scheme opened the app with, through an awaited `next_link()`. In a browser the router already has the URL. On Windows and Linux the OS passes the URL as an argument; a second start hands it to the running app and exits; `register_schemes` registers the app as the handler. macOS sends it as a `GetURL` Apple Event, and the `.app`'s `Info.plist` declares the scheme. |
 | `in-app-purchases` | yes | yes | no store | no store | Products, purchases, subscriptions, and restore. Play Billing and StoreKit 2. |
@@ -930,6 +932,58 @@ agent asks the user when an app first wants a position, so there is no prompt
 on its own: `request_permissions` asks for a position, and `check_permissions`
 reads `Prompt` until one was asked for. Without GeoClue, `current_position`
 answers `Err` saying so.
+
+## Location recorder
+
+`location-recorder` keeps a log of where the device has been, for apps that
+work out trips, visits or travel times on the device. Android only;
+elsewhere `is_supported()` is `false` and the calls answer `Err`.
+
+```rust,ignore
+use g3_native_plugins::{LocationRecorder, RecorderConfig, RecorderPermission};
+
+// One at a time: Android shows "Allow all the time" on a settings page, and
+// only after precise location is granted.
+for permission in [
+    RecorderPermission::Location,
+    RecorderPermission::BackgroundLocation,
+    RecorderPermission::Notifications,
+    RecorderPermission::BatteryUnrestricted,
+] {
+    LocationRecorder.request_permission(permission).await?;
+}
+LocationRecorder.start(&RecorderConfig {
+    trigger_devices: vec!["AA:BB:CC:DD:EE:FF".into()],
+    ..RecorderConfig::default()
+})?;
+let status = LocationRecorder.next_status().await?; // after the next change
+```
+
+A foreground service of type `location`, behind a quiet notification, writes
+rows to SQLite (`RecorderConfig::database`; by default
+`location-recorder.db` in the app's files directory). The schema is
+`LOCATION_RECORDER_SCHEMA`: `point` (one row per fix) and `event` (state
+changes, motion, safety checks, device connections). The app reads it with its
+own SQLite while the service writes (write-ahead logging), and keeps what it
+derives elsewhere.
+
+- **Still**, the GPS is off. The significant-motion sensor, a trigger device
+  connecting, a passive fix farther than `depart_radius_m`, or a single GPS
+  fix every `safety_check_ms` starts moving.
+- **Moving**, the GPS samples every `moving_interval_ms` (every
+  `boost_interval_ms` for a minute after a trigger device connects), until
+  every fix for `still_after_ms` lies within `still_radius_m`, or fixes stop
+  coming for that long (indoors).
+- Only the `gps` and `passive` providers. On a phone with Google services the
+  `network` provider sends Wi-Fi and cell scans to Google.
+- Started once, it restarts after a reboot and an app update until `stop()`.
+- Hearing a trigger device needs `bluetooth-devices` and its permission;
+  `BluetoothDevices.bonded_devices()` lists the paired devices to pick from.
+- An emulator has no Bluetooth: in a debuggable build, fake a connection with
+  `adb shell am broadcast -a <application id>.LOCATION_RECORDER_DEBUG_DEVICE
+  --es address AA:BB:CC:DD:EE:FF --ez connected true`.
+- Google Play restricts background location and the battery-optimisation
+  request, so this plugin is meant for sideloaded apps.
 
 ## Deep Links
 

@@ -1,0 +1,46 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Precise location, and "Allow all the time": the service starts from
+         the background (after a reboot, an update, or a restart by the system),
+         and Android withholds location from a service started there without
+         the background grant. -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <!-- The service's notification. Runtime permission from Android 13; the
+         service still runs without it, only its notification is hidden. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Held for at most a minute, while a check for a fix runs when the
+         device is still. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- The system dialog that exempts the app from battery optimisation,
+         which a recorder needs to survive aggressive OEM battery managers.
+         Google Play restricts it; this plugin is for sideloaded apps. -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+
+    <application>
+        <!-- singleTask: tapping the service's notification launches the
+             launcher Activity, and wry cannot host a second Activity in one
+             process. -->
+        <activity
+            android:name="dev.dioxus.main.MainActivity"
+            android:launchMode="singleTask" />
+        <service
+            android:name="net.g3tech.native_plugins.location_recorder.RecorderService"
+            android:exported="false"
+            android:foregroundServiceType="location" />
+        <receiver
+            android:name="net.g3tech.native_plugins.location_recorder.RecorderBootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+        <receiver
+            android:name="net.g3tech.native_plugins.location_recorder.RecorderAlarmReceiver"
+            android:exported="false" />
+    </application>
+</manifest>

@@ -1,7 +1,7 @@
 set windows-shell := ["powershell.exe", "-NoLogo", "-NoProfile", "-Command"]
 
 # Every plugin but `hosted-host`, which needs the Dioxus fork's `hosted`.
-plugins := "--features app-info,appearance,auth,axum,back-button,camera-microphone,clipboard,deep-links,external-url,foreground-service,geolocation,in-app-purchases,media,notifications,push-notifications,safe-area,storage,updater,updater-install"
+plugins := "--features app-info,appearance,auth,axum,back-button,bluetooth-devices,camera-microphone,clipboard,deep-links,external-url,foreground-service,geolocation,in-app-purchases,location-recorder,media,notifications,push-notifications,safe-area,storage,updater,updater-install"
 
 default:
     @just --list
