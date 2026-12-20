@@ -947,6 +947,10 @@ class MediaPlugin(private val activity: Activity) {
                 "portrait" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
                 else -> appOrientation()
             }
+            // Turning sideways for a video comes just before or after the bars
+            // hide; cover the turn the same way.
+            if (orientation == "landscape") coverResizeInBlack(true)
+            else if (!systemBarsWanted) coverResizeInBlack(false)
             // Turning the window re-delivers the insets with the bars back on,
             // which left the status bar over a wide video that had hidden it
             // just before rotating. Hide them again once the turn has settled;
@@ -969,11 +973,48 @@ class MediaPlugin(private val activity: Activity) {
     fun setSystemBarsHiddenFromRust(hidden: Boolean) {
         activity.runOnUiThread {
             systemBarsWanted = hidden
+            coverResizeInBlack(hidden)
             applySystemBarsHidden(hidden)
         }
     }
 
     private var systemBarsWanted = false
+
+    /// The window background fullscreen replaced, to put back.
+    private var fullscreenSavedBackground: Drawable? = null
+    private var fullscreenCovered = false
+    private val uncoverFullscreen = Runnable {
+        if (systemBarsWanted || !fullscreenCovered) return@Runnable
+        fullscreenCovered = false
+        findWebView(activity.window.decorView)?.setBackgroundColor(Color.WHITE)
+        if (!pipRevealPending && fullscreenSavedBackground != null) {
+            activity.window.setBackgroundDrawable(fullscreenSavedBackground)
+        }
+        fullscreenSavedBackground = null
+    }
+
+    /// Going fullscreen hides the bars and often turns the window, and both
+    /// grow the WebView before it has drawn a frame at the new size. The new
+    /// strip showed the WebView's own background and the theme's window, both
+    /// white, for a frame or two: a white flash around a video, in a dark app.
+    /// Both are black while fullscreen lasts, and for a moment after it ends,
+    /// while the window turns back. White is the WebView's default; no g3 app
+    /// sets its own.
+    private fun coverResizeInBlack(fullscreen: Boolean) {
+        val root = activity.window.decorView
+        root.removeCallbacks(uncoverFullscreen)
+        if (!fullscreen) {
+            root.postDelayed(uncoverFullscreen, 900)
+            return
+        }
+        if (fullscreenCovered) return
+        fullscreenCovered = true
+        if (!pipRevealPending) {
+            fullscreenSavedBackground = root.background
+            activity.window.setBackgroundDrawable(ColorDrawable(Color.BLACK))
+        }
+        findWebView(root)?.setBackgroundColor(Color.BLACK)
+    }
 
     private fun applySystemBarsHidden(hidden: Boolean) {
         run {
