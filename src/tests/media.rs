@@ -93,6 +93,10 @@ fn android_media_plugin_owns_mobile_playback_capabilities() {
     assert!(kotlin.contains("postVisualStateCallback"));
     assert!(kotlin.contains("syncPictureInPictureDomState()"));
     assert!(kotlin.contains("g3mediaplaybackresume"));
+    // The page cannot see the Activity go to the background while playback
+    // keeps its WebView visible; apps read this attribute instead.
+    assert!(kotlin.contains("dataset.g3AppBackground='true'"));
+    assert!(kotlin.contains("delete document.documentElement.dataset.g3AppBackground"));
     assert!(kotlin.contains("[data-g3-media] video, video[data-g3-media]"));
     assert!(!kotlin.to_lowercase().contains("tawny"));
     assert!(kotlin.contains("Application.ActivityLifecycleCallbacks"));

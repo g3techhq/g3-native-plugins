@@ -28,6 +28,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `media` (Android): the page is told when the Activity is in the background,
+  as `html[data-g3-app-background="true"]` from its pause to its resume. While
+  media plays the WebView stays visible, so the page could not tell, and a
+  OnePlus left it focused too.
+
 - Media in a hosted desktop app. The calls went to the host, which has no way
   into the page, so they answered `Err`; a desktop host now has the page run
   them itself, through its own Media Session. Android and iOS hosts are

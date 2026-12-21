@@ -270,6 +270,20 @@ class MediaPlugin(private val activity: Activity) {
         }
     }
 
+    /// Tells the page whether the Activity is in the background. While media
+    /// plays the WebView is kept running and visible, so the page cannot
+    /// tell for itself: a OnePlus with the screen off or on its home screen
+    /// left it both visible and focused. `html[data-g3-app-background]`
+    /// is set from the Activity's pause until its resume.
+    private fun markPageBackground(background: Boolean) {
+        val script = if (background) {
+            "document.documentElement.dataset.g3AppBackground='true'"
+        } else {
+            "delete document.documentElement.dataset.g3AppBackground"
+        }
+        findWebView(activity.window.decorView)?.evaluateJavascript(script, null)
+    }
+
     private fun notifyWebPlaybackResume() {
         findWebView(activity.window.decorView)?.evaluateJavascript(
             "window.dispatchEvent(new Event('g3mediaplaybackresume'))",
@@ -353,6 +367,7 @@ class MediaPlugin(private val activity: Activity) {
             override fun onActivityPaused(paused: Activity) {
                 if (paused !== activity) return
                 activityResumed = false
+                markPageBackground(true)
                 if (playbackActive) scheduleWebPlaybackResume()
                 keepWebViewDrawingInPictureInPicture()
             }
@@ -365,6 +380,7 @@ class MediaPlugin(private val activity: Activity) {
             override fun onActivityResumed(resumed: Activity) {
                 if (resumed === activity) {
                     activityResumed = true
+                    markPageBackground(false)
                     webViewResumedForPictureInPicture = false
                 }
                 // Back from picture-in-picture to full screen. The mode
