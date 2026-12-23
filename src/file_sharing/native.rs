@@ -165,15 +165,17 @@ impl Drop for Staged {
 }
 
 /// An id no earlier run of the app has used either: Android can bring back a
-/// save dialog that a process before this one opened.
+/// save dialog that a process before this one opened. The process id keeps two
+/// running at once apart, which can start in the same millisecond.
 fn next_id() -> String {
     static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let millis = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis();
+    let process = std::process::id();
     let next = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    format!("{millis:x}-{next:x}")
+    format!("{millis:x}-{process:x}-{next:x}")
 }
 
 fn remove_old(directory: &Path) {
