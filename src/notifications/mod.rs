@@ -411,7 +411,7 @@ pub struct Action {
 /// while the app runs. A browser page cannot show buttons or replies (they
 /// need a service worker), and Android Chrome refuses page notifications
 /// altogether, so there `show` answers `Err`. Desktop shows buttons, and
-/// reports which one was pressed, but no reply field. Channels and the
+/// reports which one was pressed; Linux has no reply field. Channels and the
 /// foreground service are Android's own and do nothing elsewhere.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Notifications;
@@ -912,8 +912,8 @@ mod local;
 #[path = "web.rs"]
 mod platform;
 
-/// The desktop's own notifications: Windows toasts and the freedesktop
-/// notification service on Linux through `notify-rust`, and on macOS the
+/// The desktop's own notifications: Windows toasts (`windows.rs`), the
+/// freedesktop notification service through `notify-rust`, and on macOS the
 /// UserNotifications framework (`macos.rs`) in a `.app`.
 #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
 #[path = "desktop.rs"]
@@ -929,6 +929,10 @@ mod platform;
 /// notification is handed over when it is due, while the app runs.
 #[cfg(target_os = "macos")]
 mod macos;
+
+/// Windows toasts under an identity the app registers for itself.
+#[cfg(windows)]
+mod windows;
 
 #[cfg(test)]
 mod tests {

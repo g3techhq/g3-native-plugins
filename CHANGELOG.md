@@ -14,12 +14,33 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   keeps the GPS off while the device is still, wakes on significant motion or
   a chosen Bluetooth device connecting, and restarts after a reboot. GPS and
   passive providers only, never Google's network location. Inert elsewhere.
+- `file-sharing`: hands a file to the person (`FileSharing`). `share_file`
+  opens the share sheet on Android and iOS and in browsers that share files,
+  and downloads it in the others; `save_file` opens the phone's own
+  save dialog, or downloads. The answer is `Shared`, `Saved` or `Cancelled`, or
+  an `Err` an app can show. File names are made safe in any script. It works in
+  hosted pages, needs no permission, and leaves saving on desktop to the app.
+- `biometrics`: asks whether the device's owner is holding it (`Biometrics`),
+  by fingerprint, face or the device's PIN: `BiometricPrompt` on Android 9 and
+  later, Face ID and Touch ID on iOS and macOS, Windows Hello. Hosted pages ask
+  their host. Only `Ok` means verified; a cancel is an `Err`.
+- `haptics`: eight kinds of haptic feedback (`Haptics.play(Haptic::Success)`)
+  on Android, iOS, macOS and in browsers that vibrate, hosted pages included.
+  Inert elsewhere. No permission.
+- `notifications` (Windows): reply fields, `silent`, and clicks that arrive
+  after the app has closed. Windows starts the app and the click waits in
+  `next_event()`; call `prepare()` early in `main`.
 - `bluetooth-devices`: the phone's paired Bluetooth devices and the
   `BLUETOOTH_CONNECT` permission on Android (`BluetoothDevices`), for picking
   the recorder's trigger device. Inert elsewhere.
 
 ### Changed
 
+- `notifications` (Windows): toasts go out under the app's own name and icon
+  rather than "Windows PowerShell", for which the app registers itself in the
+  current user's registry. A click brings the app to the front, showing an id
+  again replaces its toast, one that timed out stays in `active()` while it is
+  in the notification centre, and `remove_active` takes it out of there.
 - The docs name each handle directly (`Clipboard.copy_to_clipboard(..)`,
   `SystemAppearance.dark()`), since a handle holds nothing. `new()` and
   `Default` still give the same handle.

@@ -12,6 +12,7 @@ fn hosted_page_calls_match_the_host_routes() {
         include_str!("../back_button.rs"),
         CLIPBOARD,
         include_str!("../external_url.rs"),
+        include_str!("../haptics.rs"),
         include_str!("../media.rs"),
         include_str!("../safe_area.rs"),
     ];

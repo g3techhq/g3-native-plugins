@@ -8,9 +8,13 @@
 //!
 //! - `POST /__g3/native/{plugin}/{method}` runs a command. The page never
 //!   waits for it, so a slow call on the native side cannot stall the page.
+//! - `POST /__g3/files/{action}` takes a file to share or save as its body, and
+//!   answers once it is ready to be shown.
+//! - `POST /__g3/native/biometrics/{method}` asks for the owner, and answers down
+//!   the event stream, since a person may take a minute.
 //! - `GET /__g3/events` is a server-sent event stream: the values the page
 //!   reads synchronously, whenever they change, links the app was opened
-//!   with, and each sign-in's answer. The host learns of those from the
+//!   with, each sign-in's answer, and how each file ended. The host learns of those from the
 //!   plugins' own notifications (`docs/callbacks.md`), so nothing polls.
 
 use std::{
@@ -32,6 +36,9 @@ use axum::{
 use serde_json::{Map, Value, json};
 use tokio::sync::watch;
 
+#[cfg(feature = "file-sharing")]
+mod files;
+
 /// The plugin handles the host drives for the page.
 struct Plugins {
     #[cfg(feature = "appearance")]
@@ -42,6 +49,8 @@ struct Plugins {
     clipboard: crate::Clipboard,
     #[cfg(feature = "external-url")]
     external_url: crate::ExternalUrl,
+    #[cfg(feature = "haptics")]
+    haptics: crate::Haptics,
     #[cfg(feature = "media")]
     media: crate::Media,
     #[cfg(feature = "safe-area")]
@@ -61,6 +70,8 @@ impl Plugins {
             clipboard: crate::Clipboard::new(),
             #[cfg(feature = "external-url")]
             external_url: crate::ExternalUrl::new(),
+            #[cfg(feature = "haptics")]
+            haptics: crate::Haptics::new(),
             #[cfg(feature = "media")]
             media: crate::Media::new(),
             #[cfg(feature = "safe-area")]
@@ -144,6 +155,23 @@ pub fn startup() -> Value {
     // the host has no way into the page, so the page runs Media itself.
     #[cfg(all(feature = "media", desktop))]
     values.insert("media.in_page".into(), json!(true));
+    #[cfg(feature = "biometrics")]
+    values.insert(
+        "biometrics.supported".into(),
+        json!(crate::Biometrics::new().is_supported()),
+    );
+    #[cfg(feature = "haptics")]
+    values.insert(
+        "haptics.supported".into(),
+        json!(crate::Haptics::new().is_supported()),
+    );
+    // Whether the page hands files to this host, or downloads them itself. A
+    // host without the key is older than the plugin.
+    #[cfg(feature = "file-sharing")]
+    values.insert(
+        "file_sharing.native".into(),
+        json!(crate::FileSharing::new().can_save()),
+    );
     // The installed app does not change while it runs, so only the page's
     // first snapshot carries it.
     #[cfg(feature = "app-info")]
@@ -163,9 +191,16 @@ dioxus::hosted::__private::inventory::submit! {
 
 /// The plugin routes. Starts the host's watcher on first use.
 pub fn router() -> Router {
-    Router::new()
+    let router = Router::new()
         .route("/__g3/native/{plugin}/{method}", post(command))
-        .route("/__g3/events", get(events))
+        .route("/__g3/events", get(events));
+    #[cfg(feature = "file-sharing")]
+    let router = router.route(
+        "/__g3/files/{action}",
+        // A file is as large as it is: it streams to disk, not to memory.
+        post(files::share_or_save).layer(axum::extract::DefaultBodyLimit::disable()),
+    );
+    router
 }
 
 async fn command(
@@ -176,6 +211,13 @@ async fn command(
     #[cfg(feature = "auth")]
     if plugin == "auth" {
         return match sign_in(&method, &args) {
+            Ok(()) => StatusCode::NO_CONTENT.into_response(),
+            Err(error) => (StatusCode::UNPROCESSABLE_ENTITY, error).into_response(),
+        };
+    }
+    #[cfg(feature = "biometrics")]
+    if plugin == "biometrics" {
+        return match ask_biometrics(&method, &args) {
             Ok(()) => StatusCode::NO_CONTENT.into_response(),
             Err(error) => (StatusCode::UNPROCESSABLE_ENTITY, error).into_response(),
         };
@@ -270,6 +312,15 @@ fn dispatch_on(
                 plugins.external_url.open(&text(args, "url"))
             }
             _ => Err(format!("external_url has no {method}")),
+        },
+        #[cfg(feature = "haptics")]
+        "haptics" => match method {
+            "play" => {
+                let kind = serde_json::from_value(json!(text(args, "kind")))
+                    .map_err(|error| format!("haptics: {error}"))?;
+                plugins.haptics.play(kind)
+            }
+            _ => Err(format!("haptics has no {method}")),
         },
         #[cfg(feature = "media")]
         "media" => {
@@ -368,6 +419,46 @@ fn sign_in(method: &str, args: &Value) -> Result<(), String> {
     Ok(())
 }
 
+/// Answers a page may still be missing. One prompt is open at a time.
+#[cfg(feature = "biometrics")]
+const REPEATED_ANSWERS: usize = 8;
+
+/// Ask for the device's owner, and send the answer down the event stream
+/// under the page's request id. Repeated like the files' answers, since a page
+/// can lose the stream behind the prompt.
+#[cfg(feature = "biometrics")]
+fn ask_biometrics(method: &str, args: &Value) -> Result<(), String> {
+    let authenticate = match method {
+        "check" => false,
+        "authenticate" => true,
+        _ => return Err(format!("biometrics has no {method}")),
+    };
+    let id = text(args, "id");
+    let prompt = crate::biometrics::prompt(text(args, "reason"), flag(args, "biometrics_only"));
+    tokio::spawn(async move {
+        let biometrics = crate::Biometrics::new();
+        let answer = if authenticate {
+            biometrics.authenticate(prompt).await
+        } else {
+            biometrics.check(&prompt).await
+        };
+        let answer = Value::String(crate::biometrics::write_answer(&answer));
+        let watcher = watcher();
+        {
+            let mut answers = watcher
+                .biometrics
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            answers.push_back((id, answer));
+            if answers.len() > REPEATED_ANSWERS {
+                answers.pop_front();
+            }
+        }
+        watcher.changed.send_modify(|version| *version += 1);
+    });
+    Ok(())
+}
+
 /// What has changed since a page last looked: a version number, bumped on
 /// every change, with the links waiting for a page to take them.
 struct Watcher {
@@ -375,6 +466,14 @@ struct Watcher {
     links: Mutex<VecDeque<String>>,
     /// Sign-in results, each for one page to take once.
     auth: Mutex<VecDeque<Value>>,
+    /// The last biometric answers, by the page's request id, sent again with
+    /// every message.
+    #[cfg(feature = "biometrics")]
+    biometrics: Mutex<VecDeque<(String, Value)>>,
+    /// How the last files ended, by the page's request id. Sent again with
+    /// every message, since a page can lose the stream behind a sheet.
+    #[cfg(feature = "file-sharing")]
+    files: Mutex<VecDeque<(String, Value)>>,
 }
 
 /// Starts watching the native side for what the page should hear about.
@@ -391,6 +490,10 @@ fn watcher() -> &'static Watcher {
             changed: watch::channel(0).0,
             links: Mutex::new(VecDeque::new()),
             auth: Mutex::new(VecDeque::new()),
+            #[cfg(feature = "biometrics")]
+            biometrics: Mutex::new(VecDeque::new()),
+            #[cfg(feature = "file-sharing")]
+            files: Mutex::new(VecDeque::new()),
         }
     });
     if started {
@@ -445,7 +548,23 @@ async fn events() -> Sse<impl futures_util::Stream<Item = Result<Event, Infallib
                 .unwrap_or_else(PoisonError::into_inner)
                 .drain(..)
                 .collect();
-            let message = json!({ "values": values(), "links": links, "auth": auth });
+            #[allow(
+                unused_mut,
+                reason = "Only the biometrics and file-sharing plugins add to it."
+            )]
+            let mut message = json!({ "values": values(), "links": links, "auth": auth });
+            #[cfg(feature = "biometrics")]
+            {
+                let answers = watcher
+                    .biometrics
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                message["biometrics"] = Value::Object(answers.iter().cloned().collect());
+            }
+            #[cfg(feature = "file-sharing")]
+            {
+                message["files"] = files::ended();
+            }
             if !send(Event::default().data(message.to_string())) {
                 return;
             }

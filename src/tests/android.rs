@@ -1,6 +1,6 @@
 use super::{
-    CLIPBOARD, DEEP_LINKS, GEOLOCATION, NOTIFICATIONS, STORAGE, jni_classes, production_source,
-    rust_source_declaring,
+    CLIPBOARD, DEEP_LINKS, FILE_SHARING, GEOLOCATION, NOTIFICATIONS, STORAGE, jni_classes,
+    production_source, rust_source_declaring,
 };
 
 #[test]
@@ -22,12 +22,15 @@ fn android_plugins_resolve_classes_through_the_app_loader() {
     for source in [
         include_str!("../auth.rs"),
         include_str!("../back_button.rs"),
+        include_str!("../biometrics/mod.rs"),
         include_str!("../bluetooth_devices.rs"),
         include_str!("../camera_microphone.rs"),
         CLIPBOARD,
         DEEP_LINKS,
         include_str!("../external_url.rs"),
+        FILE_SHARING,
         GEOLOCATION,
+        include_str!("../haptics.rs"),
         include_str!("../in_app_purchases.rs"),
         include_str!("../location_recorder.rs"),
         include_str!("../media.rs"),
@@ -110,7 +113,7 @@ fn every_jni_loaded_class_has_an_r8_keep_rule() {
         }
         modules += 1;
     }
-    assert_eq!(modules, 20, "a plugin module was added or removed");
+    assert_eq!(modules, 23, "a plugin module was added or removed");
 }
 
 /// Android modules with no class Rust loads: `notifications_foreground`

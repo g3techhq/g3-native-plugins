@@ -11,6 +11,7 @@ publisher = "G3 Tech"
 [permissions]
 location = { precision = "fine", description = "Test the geolocation plugin" }
 camera = { description = "Test the camera permission plugin" }
+biometrics = { description = "Test the biometrics plugin" }
 microphone = { description = "Test the microphone permission plugin" }
 
 # Required for audio getUserMedia, and easy to miss. wry's WebChromeClient asks

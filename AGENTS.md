@@ -7,8 +7,8 @@ too. Follow these over your defaults.
 ## What this is
 
 **g3-native-plugins** wraps native platform capabilities for apps built with
-`dx`: clipboard and share, Apple and Google sign-in, external URLs, key-value
-storage, camera and microphone permission, geolocation, in-app purchases,
+`dx`: clipboard and share, sharing and saving files, Apple and Google sign-in, external URLs, key-value
+storage, camera and microphone permission, biometrics, haptics, geolocation, in-app purchases,
 system Back, background media, deep links (receiving them, and the
 metadata files a server hosts for them), local and push notifications, and
 signed over-the-air updates of the web bundle. Every plugin is behind a feature
@@ -33,7 +33,7 @@ src/lib.rs              The exports: one handle type per plugin
 src/<plugin>.rs         The Rust side of each plugin, behind its feature
 src/<plugin>/           A larger plugin: the shared API in mod.rs, one file per
                         platform (geolocation, notifications, deep_links,
-                        storage, clipboard, updater)
+                        storage, clipboard, file_sharing, updater)
 src/tests/              Source tests of the Rust <-> Kotlin/Swift contracts,
                         one file per area; helpers in mod.rs, which also lists
                         each split plugin's files (add a new platform file there)

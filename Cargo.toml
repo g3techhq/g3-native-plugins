@@ -17,8 +17,8 @@ include = ["Cargo.toml", "build.rs", "README.md", "CHANGELOG.md", "LICENSE-MIT",
 # API on docs.rs's default Linux target, where they would not show up at all.
 # Every feature but `hosted-host`, which needs the Dioxus fork's `hosted`.
 features = [
-    "app-info", "appearance", "auth", "axum", "back-button", "bluetooth-devices", "camera-microphone", "clipboard",
-    "deep-links", "external-url", "foreground-service", "geolocation", "hosted-page",
+    "app-info", "appearance", "auth", "axum", "back-button", "biometrics", "bluetooth-devices", "camera-microphone", "clipboard",
+    "deep-links", "external-url", "file-sharing", "foreground-service", "geolocation", "haptics", "hosted-page",
     "in-app-purchases", "location-recorder", "media", "notifications", "push-notifications", "safe-area",
     "storage", "updater", "updater-install",
 ]
@@ -58,7 +58,7 @@ ndk-context = "0.1.1"
 # itself; the plugins reach Kotlin and Swift through manganis.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 dioxus = { version = "=0.8.0-alpha.4", optional = true, default-features = false }
-axum = { version = "0.8", optional = true, default-features = false, features = ["json", "tokio"] }
+axum = { version = "0.8", optional = true, default-features = false, features = ["json", "query", "tokio"] }
 futures-util = { version = "0.3", optional = true, default-features = false }
 tokio = { version = "1", optional = true, features = ["rt", "sync", "time"] }
 
@@ -88,6 +88,12 @@ objc2-core-location = { version = "0.3", optional = true, default-features = fal
     "CLLocation",
     "CLLocationManager",
     "CLLocationManagerDelegate",
+] }
+objc2-local-authentication = { version = "0.3", optional = true, default-features = false, features = [
+    "std",
+    "block2",
+    "LAContext",
+    "LAError",
 ] }
 objc2-foundation = { version = "0.3", optional = true, default-features = false, features = [
     "std",
@@ -150,13 +156,28 @@ interprocess = { version = "2.4", optional = true }
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", optional = true, features = [
     "ApplicationModel_DataTransfer",
+    "Data_Xml_Dom",
     "Devices_Geolocation",
     "Foundation",
+    "Foundation_Collections",
+    "Security_Credentials_UI",
+    "UI_Notifications",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Imaging",
     "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_WinRT",
+    "Win32_UI_Notifications",
+    "Win32_UI_WindowsAndMessaging",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_System_Registry",
     "Win32_UI_Shell",
 ] }
+# The type Windows Hello's answer comes in, which `windows` does not re-export.
+windows-future = { version = "0.3", optional = true }
+# `#[implement]`, for the object Windows reports a toast's click to, names it.
+windows-core = { version = "0.62", optional = true }
 
 [target.'cfg(windows)'.dev-dependencies]
 # The share sheet test makes a window of its own to share from.
@@ -171,9 +192,16 @@ deep-links = ["dep:interprocess", "dep:windows", "dep:dirs", "dep:block2", "dep:
 # wasm-bindgen-futures awaits the browser's clipboard and share promises.
 clipboard = ["dep:arboard", "dep:windows", "dep:wasm-bindgen-futures"]
 auth = []
+# The device owner, by fingerprint, face or PIN. The app declares Face ID's
+# usage string (`[permissions] biometrics` in Dioxus.toml).
+biometrics = ["dep:windows", "dep:windows-future", "dep:block2", "dep:objc2", "dep:objc2-foundation", "dep:objc2-local-authentication"]
 camera-microphone = ["dep:wasm-bindgen-futures"]
 external-url = []
+# Handing a file to the person: the share sheet, and "save to files". In a
+# browser, the Web Share API or a download.
+file-sharing = ["dep:wasm-bindgen-futures"]
 geolocation = ["dep:wasm-bindgen-futures", "dep:windows", "dep:block2", "dep:objc2", "dep:objc2-core-location", "dep:objc2-foundation", "dep:zbus", "dep:futures-util"]
+haptics = ["dep:wasm-bindgen-futures", "dep:block2", "dep:objc2", "dep:objc2-foundation"]
 in-app-purchases = []
 # Android: an always-on foreground location service writing fixes to SQLite.
 # Its own feature because it adds a service, receivers and background
@@ -182,7 +210,7 @@ location-recorder = []
 # Android: paired Bluetooth devices and the BLUETOOTH_CONNECT permission.
 bluetooth-devices = []
 media = ["dep:wasm-bindgen-futures"]
-notifications = ["dep:notify-rust", "dep:wasm-bindgen-futures", "dep:block2", "dep:objc2", "dep:objc2-foundation", "dep:objc2-user-notifications"]
+notifications = ["dep:windows", "dep:windows-core", "dep:dirs", "dep:notify-rust", "dep:wasm-bindgen-futures", "dep:block2", "dep:objc2", "dep:objc2-foundation", "dep:objc2-user-notifications"]
 # Android: a foreground service behind an ongoing notification, so its
 # buttons are acted on while the app is in the background. Its own feature
 # because it adds a service and permissions to the app's manifest.

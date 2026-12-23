@@ -113,6 +113,8 @@ pub(super) fn prepare() -> Result<(), String> {
 /// Tell the desktop to open `schemes` with this executable.
 #[cfg(windows)]
 pub(super) fn register(schemes: &[&str]) -> Result<(), String> {
+    use crate::windows_registry::set_value;
+
     let exe = std::env::current_exe().map_err(|error| error.to_string())?;
     let command = format!("\"{}\" \"%1\"", exe.display());
     for scheme in schemes {
@@ -120,30 +122,6 @@ pub(super) fn register(schemes: &[&str]) -> Result<(), String> {
         set_value(&base, "", &format!("URL:{scheme}"))?;
         set_value(&base, "URL Protocol", "")?;
         set_value(&format!(r"{base}\shell\open\command"), "", &command)?;
-    }
-    Ok(())
-}
-
-#[cfg(windows)]
-fn set_value(key: &str, name: &str, value: &str) -> Result<(), String> {
-    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RegSetKeyValueW};
-    use windows::core::HSTRING;
-
-    let wide: Vec<u16> = value.encode_utf16().chain(std::iter::once(0)).collect();
-    // SAFETY: the data is the NUL-terminated UTF-16 value, `wide.len() * 2`
-    // bytes long; the key is created if it does not exist.
-    let set = unsafe {
-        RegSetKeyValueW(
-            HKEY_CURRENT_USER,
-            &HSTRING::from(key),
-            &HSTRING::from(name),
-            REG_SZ.0,
-            Some(wide.as_ptr().cast()),
-            (wide.len() * 2) as u32,
-        )
-    };
-    if set.is_err() {
-        return Err(format!("Could not register {key}: {set:?}"));
     }
     Ok(())
 }

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only the folder files are put in to be shared, never the rest of the cache. -->
+<paths>
+    <cache-path name="files" path="g3-shared-files/" />
+</paths>

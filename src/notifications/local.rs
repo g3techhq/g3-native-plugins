@@ -27,7 +27,7 @@ fn store() -> MutexGuard<'static, Store> {
     STORE.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn delivered(notification: &Notification) -> DeliveredNotification {
+pub(super) fn delivered(notification: &Notification) -> DeliveredNotification {
     DeliveredNotification {
         id: notification.id,
         title: notification.title.clone(),
@@ -142,7 +142,7 @@ pub(super) fn acted(id: i32, action_id: String, input: Option<String>) {
 
 /// As [`acted`], for a platform that knows the notification itself: one
 /// shown before this launch is not in the store, and `shown` stands in.
-#[cfg(target_os = "macos")]
+#[cfg(any(windows, target_os = "macos"))]
 pub(super) fn acted_on(shown: DeliveredNotification, action_id: String, input: Option<String>) {
     let notification = store().active.remove(&shown.id).unwrap_or(shown);
     push(NotificationEvent::Action {

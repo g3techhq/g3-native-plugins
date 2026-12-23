@@ -19,8 +19,11 @@ pub(super) async fn request() -> Result<PermissionState, String> {
 }
 
 /// macOS: take over the notification center's delegate, so taps reach the
-/// app, including the one that launched it.
+/// app, including the one that launched it. Windows: the same, by answering
+/// for the class it calls.
 pub(super) fn prepare() {
+    #[cfg(windows)]
+    super::windows::prepare();
     #[cfg(target_os = "macos")]
     if super::macos::available() {
         super::macos::prepare();
@@ -43,6 +46,10 @@ pub(super) fn show(
     #[cfg(target_os = "macos")]
     if super::macos::available() {
         return super::macos::show(notification);
+    }
+    #[cfg(windows)]
+    if let Some(shown) = super::windows::show(notification, buttons) {
+        return shown;
     }
     let mut shown = notify_rust::Notification::new();
     shown.summary(&notification.title);
@@ -91,8 +98,10 @@ fn wait(id: i32, handle: notify_rust::NotificationHandle) {
 }
 
 /// The desktop keeps its notifications in its own history; the plugin
-/// forgets one, and macOS takes it out of Notification Center.
+/// forgets one, and macOS and Windows take it out of theirs.
 pub(super) fn close(_id: i32) {
+    #[cfg(windows)]
+    super::windows::close(_id);
     #[cfg(target_os = "macos")]
     if super::macos::available() {
         super::macos::close(_id);

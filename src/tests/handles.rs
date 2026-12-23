@@ -18,6 +18,7 @@ fn immediate_plugins_are_copy_handles_on_one_native_object() {
         (include_str!("../appearance.rs"), "SystemAppearance"),
         (CLIPBOARD, "Clipboard"),
         (include_str!("../external_url.rs"), "ExternalUrl"),
+        (include_str!("../haptics.rs"), "Haptics"),
         (include_str!("../safe_area.rs"), "SafeArea"),
         (STORAGE, "KeyValueStore"),
     ] {

@@ -1,5 +1,5 @@
 //! Native platform capabilities for apps built with `dx`: clipboard and share
-//! sheets, Apple and Google sign-in, opening external URLs, system back
+//! sheets, sharing and saving files, Apple and Google sign-in, opening external URLs, system back
 //! handling, background media playback, local and push notifications,
 //! updating the installed app, and receiving the URL a deep link opened the
 //! app with - plus helpers for the deep-link metadata files iOS and Android
@@ -46,12 +46,15 @@ mod swift_product {
         feature = "appearance",
         feature = "auth",
         feature = "back-button",
+        feature = "biometrics",
         feature = "bluetooth-devices",
         feature = "camera-microphone",
         feature = "clipboard",
         feature = "deep-links",
         feature = "external-url",
+        feature = "file-sharing",
         feature = "geolocation",
+        feature = "haptics",
         feature = "in-app-purchases",
         feature = "location-recorder",
         feature = "media",
@@ -79,7 +82,9 @@ mod notify;
     any(
         feature = "appearance",
         feature = "camera-microphone",
+        feature = "file-sharing",
         feature = "geolocation",
+        feature = "haptics",
         feature = "media",
         feature = "notifications",
         feature = "push-notifications"
@@ -90,8 +95,14 @@ mod web;
 #[cfg(feature = "app-info")]
 mod app_info;
 
-#[cfg(all(windows, feature = "app-info"))]
+#[cfg(all(windows, any(feature = "app-info", feature = "notifications")))]
 mod windows_version;
+
+#[cfg(all(windows, any(feature = "deep-links", feature = "notifications")))]
+mod windows_registry;
+
+#[cfg(all(windows, any(feature = "biometrics", feature = "notifications")))]
+mod windows_window;
 
 #[cfg(feature = "app-info")]
 pub use app_info::{AppInfo, installed_app_info};
@@ -190,6 +201,10 @@ cfg_if::cfg_if! {
     #[allow(unused_imports, reason = "The shared facade exposes imports used only by selected platform features.")] pub use back_button::BackButton; }
 }
 cfg_if::cfg_if! {
+    if #[cfg(feature = "biometrics")] { mod biometrics;
+    pub use biometrics::{BiometricError, BiometricPrompt, Biometrics}; }
+}
+cfg_if::cfg_if! {
     if #[cfg(feature = "camera-microphone")] { mod camera_microphone;
 
     #[allow(unused_imports, reason = "The shared facade exposes imports used only by selected platform features.")] pub use camera_microphone::CapturePermissions;
@@ -202,6 +217,10 @@ cfg_if::cfg_if! {
 
     #[cfg(any(target_arch = "wasm32", target_os = "android", target_os = "ios", desktop))]
     #[allow(unused_imports, reason = "The shared facade exposes imports used only by selected platform features.")] pub use external_url::ExternalUrl; }
+}
+cfg_if::cfg_if! {
+    if #[cfg(feature = "file-sharing")] { mod file_sharing;
+    pub use file_sharing::{FileOutcome, FileSharing, SharedFile}; }
 }
 cfg_if::cfg_if! {
     if #[cfg(feature = "location-recorder")] { mod location_recorder;
@@ -218,6 +237,10 @@ cfg_if::cfg_if! {
 
     #[cfg(any(target_arch = "wasm32", target_os = "android", target_os = "ios", desktop))]
     #[allow(unused_imports, reason = "The shared facade exposes imports used only by selected platform features.")] pub use geolocation::Geolocation; }
+}
+cfg_if::cfg_if! {
+    if #[cfg(feature = "haptics")] { mod haptics;
+    pub use haptics::{Haptic, Haptics}; }
 }
 cfg_if::cfg_if! {
     if #[cfg(feature = "in-app-purchases")] { mod in_app_purchases;

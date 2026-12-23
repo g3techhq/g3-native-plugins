@@ -8,9 +8,10 @@ use crate::report::Reporter;
 use crate::status::{Check, Status};
 use dioxus::prelude::*;
 use g3_native_plugins::{
-    Action as NotificationAction, ActionType, Auth, BackButton, CameraMicrophone, Clipboard,
-    ExternalUrl, Geolocation, InAppPurchases, KeyValueStore, Media, Notification, Notifications,
-    PositionOptions, Product, PushNotifications, Schedule, SystemAppearance, Updater,
+    Action as NotificationAction, ActionType, Auth, BackButton, BiometricPrompt, Biometrics,
+    CameraMicrophone, Clipboard, ExternalUrl, FileSharing, Geolocation, Haptic, Haptics,
+    InAppPurchases, KeyValueStore, Media, Notification, Notifications, PositionOptions, Product,
+    PushNotifications, Schedule, SharedFile, SystemAppearance, Updater,
 };
 
 /// A titled card with a one-line explanation of what the plugin is for.
@@ -300,6 +301,57 @@ pub fn CaptureCard() -> Element {
 }
 
 #[component]
+pub fn BiometricsCard() -> Element {
+    let reporter = use_context::<Reporter>();
+    let ask = move |prompt: BiometricPrompt| {
+        reporter.waiting("biometrics.authenticate", "prompt shown");
+        spawn(async move {
+            let result = Biometrics.authenticate(prompt).await;
+            let result = result
+                .map(|()| "verified")
+                .map_err(|error| format!("{error:?}"));
+            reporter.result("biometrics.authenticate", result);
+        });
+    };
+
+    rsx! {
+        Card { title: "Biometrics", what: "Is the device's owner holding it?",
+            Check { area: "biometrics.check", label: "Set up on this device" }
+            Check { area: "biometrics.authenticate", label: "Verified" }
+            div { class: "row",
+                Action { label: "Biometrics or PIN", onclick: move |_| {
+                    ask(BiometricPrompt::new("Unlock the test bed"));
+                } }
+                Action { label: "Biometrics only", onclick: move |_| {
+                    ask(BiometricPrompt::new("Unlock the test bed").biometrics_only());
+                } }
+            }
+            p { class: "hint", "On an emulator with a fingerprint enrolled: adb emu finger touch 1" }
+        }
+    }
+}
+
+#[component]
+pub fn HapticsCard() -> Element {
+    let reporter = use_context::<Reporter>();
+
+    rsx! {
+        Card { title: "Haptics", what: "Taps you can feel",
+            Check { area: "haptics.supported", label: "This device can be felt" }
+            Check { area: "haptics.play", label: "Played" }
+            div { class: "row",
+                for haptic in Haptic::ALL {
+                    Action { label: "{haptic:?}", onclick: move |_| {
+                        let result = Haptics.play(haptic).map(|()| format!("{haptic:?}"));
+                        reporter.result("haptics.play", result);
+                    } }
+                }
+            }
+        }
+    }
+}
+
+#[component]
 pub fn ClipboardCard() -> Element {
     let reporter = use_context::<Reporter>();
 
@@ -326,6 +378,35 @@ pub fn ClipboardCard() -> Element {
                             .await
                             .map(|_| "chooser opened");
                         reporter.result("clipboard.share", result);
+                    });
+                } }
+            }
+        }
+    }
+}
+
+#[component]
+pub fn FileSharingCard() -> Element {
+    let reporter = use_context::<Reporter>();
+    // Not a Latin title, and with characters a file name cannot have.
+    let file =
+        || SharedFile::from_bytes("Lied 1/2: \"月の光\".csv", "text/csv", "note,beat\nC4,1\n");
+
+    rsx! {
+        Card { title: "File sharing", what: "The share sheet and \"save to files\"",
+            Check { area: "file-sharing.share", label: "Share a file" }
+            Check { area: "file-sharing.save", label: "Save a file" }
+            div { class: "row",
+                Action { label: "Share a CSV", onclick: move |_| {
+                    spawn(async move {
+                        let result = FileSharing.share_file(file()).await;
+                        reporter.result("file-sharing.share", result.map(|how| format!("{how:?}")));
+                    });
+                } }
+                Action { label: "Save a CSV", onclick: move |_| {
+                    spawn(async move {
+                        let result = FileSharing.save_file(file()).await;
+                        reporter.result("file-sharing.save", result.map(|how| format!("{how:?}")));
                     });
                 } }
             }

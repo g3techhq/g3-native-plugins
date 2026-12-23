@@ -22,6 +22,11 @@ struct State {
     links: VecDeque<String>,
     /// Each sign-in's answer: a credential, `None` for a cancel, or the error.
     auth_results: VecDeque<Result<Option<String>, String>>,
+    /// How each file handed over ended, by request id, for the ones the page
+    /// still waits for.
+    files: Map<String, Value>,
+    /// The same, for each biometric question.
+    biometrics: Map<String, Value>,
     events: Option<web_sys::EventSource>,
 }
 
@@ -40,6 +45,8 @@ impl State {
             values,
             links: VecDeque::new(),
             auth_results: VecDeque::new(),
+            files: Map::new(),
+            biometrics: Map::new(),
             events: None,
         }
     }
@@ -51,13 +58,13 @@ impl State {
         feature = "appearance",
         feature = "app-info",
         feature = "auth",
+        feature = "biometrics",
+        feature = "file-sharing",
+        feature = "haptics",
         feature = "media",
         feature = "updater"
     )),
-    expect(
-        dead_code,
-        reason = "only the appearance, app-info, auth, media and updater plugins read values"
-    )
+    expect(dead_code, reason = "only some plugins read values")
 )]
 pub(crate) fn value(key: &str) -> Option<Value> {
     connect();
@@ -89,20 +96,139 @@ pub(crate) fn take_auth_result() -> Option<Result<Option<String>, String>> {
 pub(crate) fn command(plugin: &str, method: &str, args: Value) {
     let url = format!("/__g3/native/{plugin}/{method}");
     wasm_bindgen_futures::spawn_local(async move {
-        let Some(window) = web_sys::window() else {
-            return;
-        };
+        let _ = post(&url, &args).await;
+    });
+}
+
+/// Posts `args` to the host: its response, or `None` if it was not reached.
+#[allow(dead_code, reason = "Only the plugins that forward calls use it.")]
+async fn post(url: &str, args: &Value) -> Option<web_sys::Response> {
+    let window = web_sys::window()?;
+    let init = web_sys::RequestInit::new();
+    init.set_method("POST");
+    init.set_body(&JsValue::from_str(&args.to_string()));
+    if let Ok(headers) = web_sys::Headers::new() {
+        let _ = headers.set("content-type", "application/json");
+        init.set_headers(&headers);
+    }
+    let request = window.fetch_with_str_and_init(url, &init);
+    let response = wasm_bindgen_futures::JsFuture::from(request).await.ok()?;
+    response.dyn_into().ok()
+}
+
+/// Whether a native host serves this page, rather than a web server.
+#[cfg(feature = "file-sharing")]
+pub(crate) fn is_hosted() -> bool {
+    web_sys::window()
+        .and_then(|window| js_sys::Reflect::get(&window, &"__g3host".into()).ok())
+        .is_some_and(|host| host.is_object())
+}
+
+/// Sends a file to the host to share or save, and waits for how it ended: the
+/// outcome's word, or the host's own words for what went wrong (none, if it
+/// could not be reached).
+///
+/// The bytes go as the request's body and the rest in its address, so nothing
+/// is encoded. The request ends once the sheet is asked for; the person's
+/// answer, which may take minutes, comes by the event stream.
+#[cfg(feature = "file-sharing")]
+pub(crate) async fn hand_file(
+    action: &str,
+    name: &str,
+    mime: &str,
+    bytes: &[u8],
+    path: Option<&str>,
+) -> Result<String, Option<String>> {
+    connect();
+    let id = format!("{:x}", (js_sys::Math::random() * 9e15) as u64);
+    let encode = |text: &str| String::from(js_sys::encode_uri_component(text));
+    let mut url = format!(
+        "/__g3/files/{action}?id={id}&name={}&mime={}",
+        encode(name),
+        encode(mime)
+    );
+    if let Some(path) = path {
+        url += &format!("&path={}", encode(path));
+    }
+
+    let mut listener = crate::notify::listen("file_sharing", "result");
+    STATE.with(|state| state.borrow_mut().files.insert(id.clone(), Value::Null));
+    let forget = || STATE.with(|state| state.borrow_mut().files.remove(&id));
+    let sent = async {
         let init = web_sys::RequestInit::new();
         init.set_method("POST");
-        init.set_body(&JsValue::from_str(&args.to_string()));
-        let headers = web_sys::Headers::new().ok();
-        if let Some(headers) = &headers {
-            let _ = headers.set("content-type", "application/json");
-            init.set_headers(headers);
+        init.set_body(&js_sys::Uint8Array::from(bytes));
+        let request = web_sys::window()?.fetch_with_str_and_init(&url, &init);
+        let response = wasm_bindgen_futures::JsFuture::from(request).await.ok()?;
+        let response = response.dyn_into::<web_sys::Response>().ok()?;
+        if response.ok() {
+            return Some(None);
         }
-        let _ =
-            wasm_bindgen_futures::JsFuture::from(window.fetch_with_str_and_init(&url, &init)).await;
+        // Refused before anything opened: the host says why.
+        let text = wasm_bindgen_futures::JsFuture::from(response.text().ok()?).await;
+        Some(text.ok()?.as_string())
+    }
+    .await;
+    match sent {
+        Some(None) => {}
+        refused => {
+            forget();
+            return Err(refused.flatten());
+        }
+    }
+    loop {
+        let answer = STATE.with(|state| state.borrow().files.get(&id).cloned());
+        match answer {
+            Some(Value::Null) => {}
+            Some(Value::String(outcome)) => {
+                forget();
+                return Ok(outcome);
+            }
+            other => {
+                forget();
+                let error = other
+                    .as_ref()
+                    .and_then(|other| other.get("error")?.as_str());
+                return Err(error.map(str::to_owned));
+            }
+        }
+        listener.changed().await;
+    }
+}
+
+/// Asks the host for the device's owner, and waits for the answer's word. An
+/// empty one, which verifies nobody, if the host could not be asked.
+#[cfg(feature = "biometrics")]
+pub(crate) async fn ask_biometrics(method: &str, reason: &str, biometrics_only: bool) -> String {
+    connect();
+    let id = format!("{:x}", (js_sys::Math::random() * 9e15) as u64);
+    let mut listener = crate::notify::listen("biometrics", "result");
+    STATE.with(|state| {
+        state
+            .borrow_mut()
+            .biometrics
+            .insert(id.clone(), Value::Null)
     });
+    let args = serde_json::json!({
+        "id": id,
+        "reason": reason,
+        "biometrics_only": biometrics_only,
+    });
+    let accepted = post(&format!("/__g3/native/biometrics/{method}"), &args)
+        .await
+        .is_some_and(|response| response.ok());
+    loop {
+        let answer = STATE.with(|state| state.borrow().biometrics.get(&id).cloned());
+        if !accepted || !matches!(answer, Some(Value::Null)) {
+            STATE.with(|state| state.borrow_mut().biometrics.remove(&id));
+            return answer
+                .as_ref()
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+        }
+        listener.changed().await;
+    }
 }
 
 /// Opens the host's event stream, once. The browser reconnects it by itself
@@ -149,6 +275,32 @@ fn connect() {
                             Value::Null => Some(Ok(None)),
                             _ => Some(Err(result.get("error")?.as_str()?.to_owned())),
                         }));
+                }
+                if let Some(answers) = message.get("biometrics").and_then(Value::as_object) {
+                    for (id, answer) in answers {
+                        if let Some(waiting) = state.biometrics.get_mut(id)
+                            && waiting.is_null()
+                        {
+                            *waiting = answer.clone();
+                            wakes.push(("biometrics".into(), "result".into()));
+                        }
+                    }
+                }
+                if let Some(files) = message.get("files").and_then(Value::as_object) {
+                    // The host repeats these, so a page that lost the stream
+                    // while the sheet was up still hears.
+                    let mut ended = false;
+                    for (id, answer) in files {
+                        if let Some(waiting) = state.files.get_mut(id)
+                            && waiting.is_null()
+                        {
+                            *waiting = answer.clone();
+                            ended = true;
+                        }
+                    }
+                    if ended {
+                        wakes.push(("file_sharing".into(), "result".into()));
+                    }
                 }
                 if let Some(links) = message.get("links").and_then(Value::as_array)
                     && !links.is_empty()

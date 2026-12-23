@@ -25,9 +25,10 @@ mod style;
 
 use dioxus::prelude::*;
 use g3_native_plugins::{
-    Auth, BackButton, CameraMicrophone, Clipboard, DeepLinks, ExternalUrl, Geolocation,
-    InAppPurchases, KeyValueStore, Media, NotificationEvent, Notifications, PushEvent,
-    PushNotifications, SafeArea, SystemAppearance, Updater, UpdaterConfig, UpdaterState,
+    Auth, BackButton, BiometricPrompt, Biometrics, CameraMicrophone, Clipboard, DeepLinks,
+    ExternalUrl, Geolocation, Haptics, InAppPurchases, KeyValueStore, Media, NotificationEvent,
+    Notifications, PushEvent, PushNotifications, SafeArea, SystemAppearance, Updater,
+    UpdaterConfig, UpdaterState,
 };
 use report::Reporter;
 use status::{Results, Status, Summary};
@@ -169,6 +170,13 @@ fn Harness() -> Element {
             "camera-microphone.permissions",
             CameraMicrophone::new().check_permissions(),
         );
+        let could = Biometrics
+            .check(&BiometricPrompt::new("Test bed"))
+            .await
+            .map(|()| "ready to ask")
+            .map_err(String::from);
+        reporter.result("biometrics.check", could);
+        reporter.result("haptics.supported", Ok(Haptics.is_supported()));
         reporter.result("media", Media::new().prepare());
         reporter.result("in-app-purchases", InAppPurchases::new().prepare());
         reporter.result("back-button", BackButton::new().prepare());
@@ -325,7 +333,10 @@ fn Harness() -> Element {
             cards::DeepLinksCard {}
             cards::GeolocationCard {}
             cards::CaptureCard {}
+            cards::BiometricsCard {}
+            cards::HapticsCard {}
             cards::ClipboardCard {}
+            cards::FileSharingCard {}
             cards::MediaCard {}
             cards::ExternalUrlCard {}
             cards::AppInfoCard {}

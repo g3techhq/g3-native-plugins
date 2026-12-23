@@ -5,7 +5,7 @@
 [![docs.rs](https://docs.rs/g3-native-plugins/badge.svg)](https://docs.rs/g3-native-plugins)
 [![License](https://img.shields.io/crates/l/g3-native-plugins.svg)](#license)
 
-Native plugins for apps built with Dioxus's `dx`: clipboard and share, Apple and Google sign-in, external URLs, storage, location, purchases, media, notifications and push, updating the installed app, deep links, and more.
+Native plugins for apps built with Dioxus's `dx`: clipboard and share, sharing and saving files, Apple and Google sign-in, external URLs, storage, location, purchases, media, notifications and push, updating the installed app, deep links, and more.
 
 Each plugin is a handle you make where you need it and call directly (`Clipboard.copy_to_clipboard(..)`, `SystemAppearance.dark()`). There is nothing to install and no context to read, so they work in a component, in `main`, on a thread or in a `#[host]` function. No plugin uses Dioxus itself; see [Dioxus](#dioxus).
 
@@ -71,9 +71,8 @@ foreground (see [Media](#media)).
 
 On Windows 11, from a
 `dx build --platform windows --no-default-features --features desktop,demo`
-build of `testbed/`. Toasts come from "Windows PowerShell", since an unbundled
-app has no app id of its own (see [Notifications](#notifications)); Windows has
-no reply field. The media clip shows picture-in-picture rather than Windows'
+build of `testbed/`. The toasts were recorded before they carried the
+app's own name and a reply field (see [Notifications](#notifications)). The media clip shows picture-in-picture rather than Windows'
 own media controls. The share sheet's list of installed apps is blurred, and
 coordinates are masked.
 
@@ -133,7 +132,10 @@ if Geolocation.is_supported() {
 | `clipboard` | yes | yes | yes | yes | Copy plus a share sheet. Windows opens its own Share sheet; macOS and Linux have none here, so `share` copies. `has_share_sheet()` says which happened. On the web a refusal (no permission, no user gesture, a dismissed sheet) is an `Err`. |
 | `auth` | yes | yes | g3-auth | g3-auth | Google and Apple, each optionally bound to a server nonce. `GoogleClientIds` carries the web and iOS client ids, and the plugin uses the right one. Android: Google through Credential Manager; Apple's web sign-in in a Custom Tab, handed back by an App Link (`sign_in_with_apple_in_browser`). iOS: the Sign in with Apple sheet; Google in `ASWebAuthenticationSession` (authorization code + PKCE), never the app's WebView. In a browser, sign-in is a redirect through the app's server, which g3-auth's `GoogleSignIn` and `AppleSignIn` run on every platform; this plugin's calls answer `Err` there. |
 | `external-url` | yes | yes | yes | yes | Opens the system browser, or the app for the URL's scheme. Windows, macOS and Linux use the desktop's own handler, and refuse paths and `file:` URLs. The web opens a new tab. |
+| `file-sharing` | yes | yes | yes | app's own | Hands a file to the person: `share_file` and `save_file`, each answering shared, saved or cancelled. A browser that does not share the type downloads it. A native desktop app uses its own save dialog (`can_save()` says so); a hosted one downloads. No permission. |
 | `geolocation` | yes | yes | yes | yes | Permission prompt and an awaited position fix. A browser uses the Geolocation API (HTTPS only); Windows its location service, under "Let desktop apps access your location"; macOS CoreLocation (`dx` writes the usage string from `[permissions] location`); Linux GeoClue2, whose agent asks on the first position request, so there `request_permissions` asks for a position. |
+| `biometrics` | yes | yes | host's | macOS, Windows | Asks the system whether the device's owner is holding it: fingerprint, face, or the device's PIN. A lock on the app's screens, not proof for a server. Android 9 and later (`BiometricPrompt`; the PIN from Android 10), Face ID and Touch ID, Windows Hello. A plain web page and Linux answer `Unavailable`; a hosted page asks its host. |
+| `haptics` | yes | yes | yes\* | macOS | A tap the person feels: light, medium, heavy, selection, long press, success, warning, error. No permission. \*Vibration, in Chrome on Android; Safari has none. macOS plays on a Force Touch trackpad. Inert where there is nothing to play, so no check is needed. |
 | `bluetooth-devices` | yes | no | no | no | Paired Bluetooth devices and the `BLUETOOTH_CONNECT` permission, for picking a device such as a car. See [Location recorder](#location-recorder). |
 | `location-recorder` | yes | no | no | no | Records location all day with the app closed, into a SQLite file the app reads: a `location` foreground service with the GPS off while still, woken by significant motion or a chosen Bluetooth device. GPS and passive providers only. Adds background location and a boot receiver to the manifest. For sideloaded apps (Play restricts background location). |
 | `back-button` | yes | yes | browser's | no | The back *event*, whatever raises it: Android's system back, an iOS left-edge swipe. A browser keeps its own Back. |
@@ -142,7 +144,7 @@ if Geolocation.is_supported() {
 | `safe-area` | yes | `env()` | `env()` | n/a | The status bar, cutout and gesture-bar insets of an edge-to-edge page, as CSS variables g3-ui reads; and hiding the system bars. Started by `start()` after the first render. Only Android needs it; iOS and browsers report `env(safe-area-inset-*)` correctly. |
 | `storage` | yes | yes | yes\* | yes\*\* | Key-value storage. Keystore AES-GCM / Keychain. \*Web is `localStorage` and **not** encrypted. \*\*AES-GCM in a file under a key Credential Manager (Windows), the Keychain (macOS) or the Secret Service (Linux: GNOME Keyring, KWallet) keeps; a Linux session without a Secret Service reports an error. |
 | `media` | yes | yes | yes | yes\* | Background playback, the system's media controls, and Now Playing metadata, from the player's `data-*` attributes. A browser, and a desktop app's WebView, use the Media Session API and their own picture-in-picture. On iOS a `<video>` plays on after the app leaves the foreground only in picture-in-picture. \*Desktop needs the app's page runner, one line in `main`; see [Media](#media). |
-| `notifications` | yes | yes | yes | yes | Local notifications: now or scheduled, buttons and replies, Android channels. A browser uses the Notification API (text only, desktop browsers; Android Chrome refuses page notifications), desktop Windows toasts, macOS's UserNotifications framework (in a signed `.app`) or the freedesktop service, with buttons. Off mobile a schedule fires only while the app runs. |
+| `notifications` | yes | yes | yes | yes | Local notifications: now or scheduled, buttons and replies, Android channels. A browser uses the Notification API (text only, desktop browsers; Android Chrome refuses page notifications), desktop Windows toasts, macOS's UserNotifications framework (in a signed `.app`) or the freedesktop service, with buttons; Windows and macOS with replies, and with clicks from after the app closed. Off mobile a schedule fires only while the app runs. |
 | `foreground-service` | yes | no | no | no | An ongoing notification whose foreground service keeps the app running, so its buttons work from the background. Turns on `notifications`. |
 | `push-notifications` | yes | yes | yes | no | Remote push: FCM on Android, APNs on iOS, Web Push in a browser (a service worker this crate ships, and the app's VAPID key from `set_web_push_key`). Turns on `notifications`. |
 | `updater` | yes | yes | deploy | yes | Signed updates of the installed app, from a Tauri-style update server, or the store page for a store build. Android installs the APK with `updater-install`; Windows, macOS and Linux install too; iOS opens an ad hoc or enterprise install link. A web build is updated by deploying it. See [App updates](#app-updates). |
@@ -159,7 +161,7 @@ On iOS only the enabled plugins' Swift is compiled into the app's
 `DioxusSwiftPlugins.framework`, so the binary references only the permission
 APIs of the features the app turned on, and App Store Connect asks only for
 their usage strings (ITMS-90683): `geolocation` needs a location description
-and `camera-microphone` camera and microphone ones (`[permissions]` in
+and `camera-microphone` camera and microphone ones, `biometrics` a Face ID one (`[permissions]` in
 Dioxus.toml). The crate's `build.rs` names the Swift product after the enabled
 features and `src/ios/Package.swift` compiles only those sources; nothing is
 needed in the app. `scripts/check-swift-subset.sh` builds a feature set the
@@ -174,12 +176,12 @@ its own every plugin would be inert or fall back to the browser. Two features
 connect it to the host's native code:
 
 - `hosted-page`, on the web build: System Back, Media, Appearance (`dark`),
-  Deep Links, Clipboard, External URL, the Updater, App Info and Auth (Google and
+  Deep Links, Clipboard, File Sharing, External URL, Haptics, Biometrics, the Updater, App Info and Auth (Google and
   Apple sign-in) send their calls to the host. A call returns at once; the host runs it. What the page reads
   synchronously (dark mode, the updater's state and version) comes from the
   host's snapshot, kept current by its event stream. Under a desktop host,
   Media's calls stay in the page, whose Media Session is the desktop's media
-  controls.
+  controls, and File Sharing downloads as in a browser.
 - `hosted-host`, on the Android, iOS or desktop app: registers the routes
   and the page's starting state with `dioxus-hosted`, which mounts them; the
   app writes nothing for it beyond turning on the fork's `dioxus/hosted`
@@ -348,6 +350,65 @@ spawn(async move {
     }
 });
 ```
+
+## File sharing
+
+```toml
+g3-native-plugins = { version = "0.7", features = ["file-sharing"] }
+```
+
+```rust
+use g3_native_plugins::{FileOutcome, FileSharing, SharedFile};
+
+#[component]
+fn ExportButton(title: ReadSignal<String>, pdf: ReadSignal<Vec<u8>>) -> Element {
+    rsx! {
+        button {
+            onclick: move |_| async move {
+                let name = format!("{title}.pdf");
+                let file = SharedFile::from_bytes(name, "application/pdf", pdf());
+                match FileSharing.share_file(file).await {
+                    Ok(FileOutcome::Saved) => toast("Saved to your downloads"),
+                    Ok(FileOutcome::Shared | FileOutcome::Cancelled) => {}
+                    Err(error) => toast(&error),
+                }
+            },
+            "Share"
+        }
+    }
+}
+```
+
+`share_file` opens the system share sheet and `save_file` lets the person pick
+a folder. Both wait for the person and answer how it ended; an `Err` is a
+failure, in words to show as they are.
+
+| | `share_file` | `save_file` |
+| --- | --- | --- |
+| Android | The share sheet, with read access to that one file | The system's save dialog (`ACTION_CREATE_DOCUMENT`) |
+| iOS, iPadOS | `UIActivityViewController`; needs `NSPhotoLibraryAddUsageDescription` only if you share images and want "Save Image" | The document picker, exporting a copy |
+| Browser | The Web Share API; a download where there is none, where the browser does not share that type (Chromium: MIDI, MusicXML, JSON), or without a tap | A download |
+| Desktop, hosted | As in a browser | As in a browser |
+| Desktop, native | An error | An error |
+
+- **In a native desktop app**, `is_supported()` is false: use the app's own
+  dialog ([rfd](https://crates.io/crates/rfd)). Windows' Share sheet is left out:
+  closed without a choice, it told the app nothing when tried.
+- **`Shared` means an app was picked,** not that it kept the file: no platform
+  tells more. Android does not report the sheet's own actions (Copy), which
+  read as `Cancelled`, so do not show "Not shared" on a cancel.
+- **A double press opens one sheet:** the second answers `Cancelled` at once.
+- **Any title makes a file name.** Slashes and what Windows refuses become `-`,
+  every script stays, a long name is cut before its extension, and
+  `SharedFile::name()` tells the result. Give the real MIME type: apps in the
+  sheet are picked by it.
+- **Large files:** a hosted page sends the bytes to the host as they are, so
+  20 MB is fine. For a file the host already has, `SharedFile::from_path`
+  sends only the path.
+- **Copies are cleaned up:** the file waits in the app's cache, and is removed
+  after a save or a cancel, or a day after it was shared.
+- Android adds an `Activity`, a receiver and a `FileProvider` of the crate's
+  own (`<application id>.g3_shared_files`), beside any the app has.
 
 ## Auth
 
@@ -751,6 +812,54 @@ opened under it returns silence. Call `set_capturing(true)` around capture to
 move the session to `.playAndRecord`, and `set_capturing(false)` after. It is a
 no-op on Android and unnecessary on iOS for an app that only captures, since
 WebKit configures the session itself when nothing else has claimed it.
+
+## Biometrics
+
+Declare it in `Dioxus.toml`; `dx` writes `NSFaceIDUsageDescription`, without
+which iOS ends the app at the first Face ID prompt:
+
+```toml
+[permissions]
+biometrics = { description = "Unlock your balances" }
+```
+
+```rust,ignore
+use g3_native_plugins::{BiometricError, BiometricPrompt, Biometrics};
+
+match Biometrics.authenticate(BiometricPrompt::new("Show your balances")).await {
+    Ok(()) => unlocked.set(true),
+    Err(BiometricError::Cancelled) => {}
+    Err(error) => toast(&error.to_string()),
+}
+```
+
+- **Only `Ok` means verified.** A cancel is an `Err`, so `?` lets nobody
+  through by accident.
+- **It locks the app's screens; it proves nothing to a server.** A modified
+  app can fake the answer. A server that must know needs a passkey.
+- The device's PIN, pattern or password counts, so nobody is locked out by a
+  wet finger. `BiometricPrompt::biometrics_only()` refuses it, for keeping out
+  someone who knows the PIN; Windows Hello always offers its PIN, so there it
+  answers `Unavailable`.
+- `Biometrics.check(&prompt)` says whether it could be answered now, without
+  showing anything: `NotEnrolled` where no lock is set up, `Unavailable` where
+  the device cannot. Use it to decide whether to offer the setting.
+- Android takes any biometric the system calls weak or better, which includes
+  face unlock on phones whose camera does the work.
+
+## Haptics
+
+```rust,ignore
+use g3_native_plugins::{Haptic, Haptics};
+
+let _ = Haptics.play(Haptic::Success);
+```
+
+Each platform plays its own haptic for each kind, under the person's own touch
+feedback setting, and answers `Ok` where there is nothing to play. Android 10
+and older have no success or error haptic, and play the nearest click or long
+press. `is_supported()` is for deciding whether to show a "Haptics" setting.
+Windows is left out: its haptics reach only a few touchpads, mice and pens.
 
 ## In-App Purchases
 
@@ -1366,11 +1475,23 @@ differs there:
   buttons and replies work, and `Received` means macOS delivered it while the
   app was in front. A bare binary, as under `cargo run`, falls back to
   `notify-rust`, which macOS no longer reliably displays.
-- **Windows and Linux show buttons** and report which was pressed, but have
-  no reply field, and need no permission. On Windows an app without its own
-  registered app id shows
-  its toasts under "Windows PowerShell"; that includes one installed from
-  `dx bundle`, whose installer gives its Start menu shortcut no app id.
+- **Windows shows buttons and reply fields**, under the app's own name and
+  icon, and needs no permission. A click on a toast in the notification centre
+  arrives after the app has closed too: Windows starts the app, and the click
+  is waiting in `next_event()`. Call `prepare()` early in `main` for that, as
+  on the phones. A click, or a button with `foreground`, brings a running app
+  to the front; without `foreground` it is only reported. If the app is
+  closed, any button has to start it, window and all.
+
+  For this the app registers itself for the current user
+  (`HKCU\Software\Classes`, under `AppUserModelId` and `CLSID`) when it
+  prepares or shows its first toast. Its id is its company and executable
+  name, and the last build to run is the one Windows starts. Windows adds
+  `-Embedding` to the command line when it does, so an app that parses its
+  arguments must let that through. An uninstaller may remove the keys. An app
+  running as administrator gets clicks only while it runs.
+- **Linux shows buttons** and reports which was pressed, but has no reply
+  field, and needs no permission.
 - Channels and the foreground service are Android's own, and do nothing
   elsewhere.
 
@@ -1417,9 +1538,18 @@ Notifications.start_foreground(&ongoing.clone().body("Show"))?;
 Notifications.stop_foreground()?;
 ```
 
-The notification cannot be swiped away, and its buttons leave it up. Swiping
-the app out of recents stops the service. iOS has no foreground services, and
-the calls are inert there.
+The notification cannot be swiped away, and its buttons leave it up. iOS has no
+foreground services, and the calls are inert there.
+
+**Swiping the app out of recents ends it, service and all.** The service stops
+in `onTaskRemoved`, but it is not what ends the app: the swipe destroys the
+Activity, Dioxus's event loop ends with its last window, and tao exits the
+process, one to three seconds after the swipe on an API 35 emulator. A hosted
+page is gone by then; tasks in the host process run until the exit. An app with
+something it must not leave undone (a file half written, a device it holds) does
+it, briefly, in the host when the event loop ends (`Event::LoopDestroyed`), just
+before the exit. "Force stop" and a kill give no such moment: write down what must be
+undone before doing it, and look at the next start.
 
 On Android 14 and later every foreground service needs a type. The service is
 declared `specialUse` (with `FOREGROUND_SERVICE_SPECIAL_USE` and a

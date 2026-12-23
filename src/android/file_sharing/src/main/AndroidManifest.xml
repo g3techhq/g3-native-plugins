@@ -1,0 +1,28 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- Its own subclass and authority, so it sits beside a FileProvider
+             the app already has. No storage permission: the receiving app gets
+             read access to the one file it was given. -->
+        <provider
+            android:name="net.g3tech.native_plugins.file_sharing.SharedFilesProvider"
+            android:authorities="${applicationId}.g3_shared_files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/g3_shared_files" />
+        </provider>
+
+        <!-- Opens the sheet or the save dialog and waits for its answer. An
+             Activity of its own, because Android gives the answer to the one
+             that asked, even when that one was rebuilt by a rotation. -->
+        <activity
+            android:name="net.g3tech.native_plugins.file_sharing.FileSharingActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <receiver
+            android:name="net.g3tech.native_plugins.file_sharing.ShareChosenReceiver"
+            android:exported="false" />
+    </application>
+</manifest>

@@ -6,11 +6,15 @@ mod android;
 mod appearance;
 mod auth;
 mod back_button;
+mod biometrics;
 mod camera_microphone;
 mod clipboard;
 mod deep_links;
+#[cfg(feature = "file-sharing")]
+mod file_sharing;
 mod geolocation;
 mod handles;
+mod haptics;
 mod hosted;
 mod in_app_purchases;
 mod ios;
@@ -21,7 +25,8 @@ mod storage;
 mod updater;
 
 // Plugins split into a folder, each as one source: its files joined, `mod.rs`
-// last so that `production_source` drops only the tests at its end.
+// last so that `production_source` drops only the tests at its end
+// (`notifications/windows.rs`, which has its own, is left out).
 const GEOLOCATION: &str = concat!(
     include_str!("../geolocation/web.rs"),
     include_str!("../geolocation/windows.rs"),
@@ -45,6 +50,13 @@ const STORAGE: &str = concat!(
     include_str!("../storage/mobile.rs"),
     include_str!("../storage/web.rs"),
     include_str!("../storage/mod.rs"),
+);
+const FILE_SHARING: &str = concat!(
+    include_str!("../file_sharing/web.rs"),
+    include_str!("../file_sharing/name.rs"),
+    include_str!("../file_sharing/native.rs"),
+    include_str!("../file_sharing/turn.rs"),
+    include_str!("../file_sharing/mod.rs"),
 );
 const CLIPBOARD: &str = concat!(
     include_str!("../clipboard/web.rs"),
