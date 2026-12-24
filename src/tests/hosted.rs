@@ -56,6 +56,24 @@ fn hosted_page_calls_match_the_host_routes() {
     assert!(include_str!("../appearance.rs").contains("value(\"appearance.dark\")"));
 }
 
+/// One plugin's calls are sent one at a time: requests sent side by side
+/// overtake each other, and a player's "stopped" landing after its "playing"
+/// had the next screen lock pause the video.
+#[test]
+fn a_hosted_page_sends_a_plugins_calls_in_order() {
+    let page = include_str!("../hosted/page.rs");
+    let command = page
+        .split_once("pub(crate) fn command(")
+        .and_then(|(_, rest)| rest.split_once("\n}\n"))
+        .map(|(body, _)| body)
+        .expect("the page's command function");
+    assert!(command.contains(".push_back(call)"));
+    assert!(command.contains("if sending {\n        return;\n    }"));
+    assert!(command.contains(
+        "while let Some((url, args)) = next_call(&plugin) {\n            let _ = post(&url, &args).await;"
+    ));
+}
+
 /// A desktop host tells its page to run Media itself, since the host cannot
 /// reach the page, and the page keeps every Media call when told.
 #[test]

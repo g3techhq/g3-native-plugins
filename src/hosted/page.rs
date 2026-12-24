@@ -10,7 +10,7 @@
 
 use std::{
     cell::RefCell,
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, HashMap, VecDeque},
 };
 
 use serde_json::{Map, Value};
@@ -18,6 +18,10 @@ use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 
 thread_local! {
     static STATE: RefCell<State> = RefCell::new(State::load());
+    /// Each plugin's calls that wait for the one before them. A plugin is
+    /// here only while its calls are being sent.
+    static WAITING: RefCell<HashMap<String, VecDeque<(String, Value)>>> =
+        RefCell::new(HashMap::new());
 }
 
 struct State {
@@ -99,12 +103,48 @@ pub(crate) fn take_auth_result() -> Option<Result<Option<String>, String>> {
 }
 
 /// Asks the host to run `plugin`'s `method` with `args`, without waiting.
+///
+/// One plugin's calls reach the host in the order they were made: each is sent
+/// once the one before it has run. Sent side by side, as they were, requests
+/// overtake each other, and most of these calls set a state, so the last to
+/// arrive won. A player that said "stopped, playing" as it loaded left Android
+/// believing "stopped" about once in fifteen loads, and the video it no longer
+/// protected was paused by the next screen lock.
 #[allow(dead_code, reason = "Only the plugins that forward calls use it.")]
 pub(crate) fn command(plugin: &str, method: &str, args: Value) {
-    let url = format!("/__g3/native/{plugin}/{method}");
-    wasm_bindgen_futures::spawn_local(async move {
-        let _ = post(&url, &args).await;
+    let call = (format!("/__g3/native/{plugin}/{method}"), args);
+    let sending = WAITING.with(|waiting| {
+        let mut waiting = waiting.borrow_mut();
+        let sending = waiting.contains_key(plugin);
+        waiting
+            .entry(plugin.to_owned())
+            .or_default()
+            .push_back(call);
+        sending
     });
+    if sending {
+        return;
+    }
+
+    let plugin = plugin.to_owned();
+    wasm_bindgen_futures::spawn_local(async move {
+        while let Some((url, args)) = next_call(&plugin) {
+            let _ = post(&url, &args).await;
+        }
+    });
+}
+
+/// `plugin`'s next waiting call, or `None` once it has none left.
+#[allow(dead_code, reason = "Only the plugins that forward calls use it.")]
+fn next_call(plugin: &str) -> Option<(String, Value)> {
+    WAITING.with(|waiting| {
+        let mut waiting = waiting.borrow_mut();
+        let next = waiting.get_mut(plugin).and_then(VecDeque::pop_front);
+        if next.is_none() {
+            waiting.remove(plugin);
+        }
+        next
+    })
 }
 
 /// Posts `args` to the host: its response, or `None` if it was not reached.

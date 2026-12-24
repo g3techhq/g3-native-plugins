@@ -103,6 +103,10 @@ fn android_media_plugin_owns_mobile_playback_capabilities() {
     assert!(!kotlin.to_lowercase().contains("tawny"));
     assert!(kotlin.contains("Application.ActivityLifecycleCallbacks"));
     assert!(kotlin.contains("playing && !serviceForeground"));
+    // A claim made before the page has a player still gets its service and
+    // session, as loading; one given up before then loses both.
+    assert!(kotlin.contains("player == null -> PlaybackState.STATE_BUFFERING"));
+    assert!(kotlin.contains("if (!playing) {\n                    releasePlayback()"));
     assert!(rust.contains("clear_playback"));
     assert!(kotlin.contains("fun clearPlaybackFromRust()"));
     assert!(kotlin.contains("MediaSession(activity"));

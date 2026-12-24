@@ -596,14 +596,31 @@ class MediaPlugin(private val activity: Activity) {
     /// foreground service to match it. Called for every play, pause, seek and
     /// rate change, which are rare enough that re-reading is cheaper than
     /// tracking.
+    ///
+    /// Playback counts from when the page claims it, which can be before there
+    /// is a player to read: a video still being looked up. It is published as
+    /// loading. Waiting for the player meant that leaving the app meanwhile
+    /// left a process Android saw no media in, which it may freeze, and which
+    /// it refuses a foreground service once it is in the background.
     private fun publishPlaybackState() {
         val webView = findWebView(activity.window.decorView) ?: return
         webView.evaluateJavascript(PLAYER_STATE_SCRIPT) { result ->
             val session = mediaSession ?: return@evaluateJavascript
-            val state = result?.takeIf { it != "null" }
+            val player = result?.takeIf { it != "null" }
                 ?.let { runCatching { JSONObject(it) }.getOrNull() }
-                ?: return@evaluateJavascript
             val playing = playbackActive
+            if (player == null) {
+                // Given up before there was a player: controls for it could
+                // not play anything.
+                if (!playing) {
+                    releasePlayback()
+                    return@evaluateJavascript
+                }
+                // The last video's picture is not this one's.
+                artworkUrl = ""
+                artwork = null
+            }
+            val state = player ?: JSONObject()
             val title = state.optString("title").ifBlank { playbackTitle }
             val artist = state.optString("artist")
             loadArtwork(state.optString("artwork"))
@@ -628,7 +645,11 @@ class MediaPlugin(private val activity: Activity) {
                 PlaybackState.Builder()
                     .setActions(actions)
                     .setState(
-                        if (playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,
+                        when {
+                            player == null -> PlaybackState.STATE_BUFFERING
+                            playing -> PlaybackState.STATE_PLAYING
+                            else -> PlaybackState.STATE_PAUSED
+                        },
                         (state.optDouble("position", 0.0) * 1000).toLong(),
                         if (playing) state.optDouble("rate", 1.0).toFloat() else 0f,
                         SystemClock.elapsedRealtime(),

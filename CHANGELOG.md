@@ -65,15 +65,23 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `clipboard`: `share` in a hosted Windows app. It failed with "There is no window
   to share from", because a page's calls run on a thread without one; the Share
   sheet now opens over the app's window, on that window's thread.
-
-## [0.7.1] - 2026-12-17
-
-### Fixed
-
+- Hosted pages: one plugin's calls reach the host in the order they were made.
+  Each was its own request, and they overtook each other. A player that
+  reported "stopped, playing" could leave Android on "stopped", and the video
+  was paused as soon as the screen went off or another app came to the front.
+- `media` (Android): `set_playback_active(true, ..)` starts the foreground
+  service and the media session at once, shown as loading, even before the page
+  has a player to read. They used to wait for one, so leaving the app while a
+  video loaded left playback without either, and Android may refuse the service
+  from the background.
 - `media` (Android): the page is told when the Activity is in the background,
   as `html[data-g3-app-background="true"]` from its pause to its resume. While
   media plays the WebView stays visible, so the page could not tell, and a
   OnePlus left it focused too.
+
+## [0.7.1] - 2026-12-17
+
+### Fixed
 
 - Media in a hosted desktop app. The calls went to the host, which has no way
   into the page, so they answered `Err`; a desktop host now has the page run
