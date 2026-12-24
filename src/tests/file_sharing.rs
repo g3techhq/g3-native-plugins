@@ -192,6 +192,23 @@ fn android_serves_only_the_shared_folder_without_a_permission() {
     assert_eq!(MANIFEST.matches("android:exported=\"false\"").count(), 3);
 }
 
+/// iOS puts the sheet up after `present` has returned. Looking at once called
+/// every share a failure, and took the file away from the open sheet.
+#[test]
+fn ios_gives_the_sheet_time_before_calling_it_refused() {
+    let present = SWIFT
+        .split_once("top.present(sheet, animated: true)")
+        .expect("the sheet is presented")
+        .1;
+    let wait = present.find("asyncAfter").expect("it waits");
+    let look = present
+        .find("presentingViewController == nil")
+        .expect("it looks");
+    assert!(wait < look);
+    // Late answers do not replace the first.
+    assert!(SWIFT.contains("waiting.remove(id) != nil"));
+}
+
 /// An iPad stops an app that shows the sheet without an anchor.
 #[test]
 fn ios_anchors_the_sheet_and_exports_a_copy() {

@@ -16,6 +16,8 @@ public class FileSharingPlugin: NSObject {
 
     private let lock = NSLock()
     private var results: [String: String] = [:]
+    /// The requests without an answer yet. Each gets one.
+    private var waiting: Set<String> = []
     /// The document picker holds its delegate weakly.
     private var pickers: [String: PickerDelegate] = [:]
 
@@ -31,6 +33,9 @@ public class FileSharingPlugin: NSObject {
             NSLog("[FileSharingPlugin] unreadable request")
             return
         }
+        lock.lock()
+        waiting.insert(request.id)
+        lock.unlock()
         DispatchQueue.main.async {
             guard let top = Self.topViewController() else {
                 NSLog("[FileSharingPlugin] no view controller to present from")
@@ -80,12 +85,15 @@ public class FileSharingPlugin: NSObject {
     }
 
     /// UIKit only logs a refusal to present (another sheet on its way in or
-    /// out), and then no handler would ever answer.
+    /// out), and then no handler would ever answer. It is looked for later:
+    /// the share sheet is put up some time after `present` returns, and calling
+    /// that a failure takes the file away from an open sheet.
     private func present(_ id: String, _ sheet: UIViewController, from top: UIViewController) {
         top.present(sheet, animated: true)
-        if sheet.presentingViewController == nil {
-            pickers.removeValue(forKey: id)
-            store(id, "error:failed")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self, weak sheet] in
+            guard let self, sheet?.presentingViewController == nil else { return }
+            self.pickers.removeValue(forKey: id)
+            self.store(id, "error:failed")
         }
     }
 
@@ -103,9 +111,10 @@ public class FileSharingPlugin: NSObject {
 
     private func store(_ id: String, _ result: String) {
         lock.lock()
-        results[id] = result
+        let unanswered = waiting.remove(id) != nil
+        if unanswered { results[id] = result }
         lock.unlock()
-        RustNotify.send("file_sharing", "result")
+        if unanswered { RustNotify.send("file_sharing", "result") }
     }
 
     private static func failure(_ error: Error) -> String {
