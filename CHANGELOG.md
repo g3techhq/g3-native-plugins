@@ -55,6 +55,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   chosen. iOS puts the sheet up some time after it is asked to, which was taken
   for a refusal, so `share_file` answered `Err` and removed the file; "Save to
   Files" then did nothing.
+- `back-button` (iOS): the swipe from the left edge did nothing where something
+  that scrolls sideways reaches that edge, such as a strip of cards. The strip
+  took the swipe; now it waits, as iOS lists do.
 - `clipboard`: `share` in a hosted Windows app. It failed with "There is no window
   to share from", because a page's calls run on a thread without one; the Share
   sheet now opens over the app's window, on that window's thread.

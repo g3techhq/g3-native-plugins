@@ -93,12 +93,11 @@ The simulator can exercise the permission states, media preparation, StoreKit
 connection, clipboard calls, external URL preparation, and the
 back-swipe bridge. Checks that open system UI still need confirmation by eye.
 
-The storage round trip intentionally requires a provisioned build. Dioxus
-0.7.9 ad-hoc signs the `dx serve --ios` simulator app without the signed
-application identifier required by Keychain, so the simulator reports
+The storage round trip works in the simulator when the testbed is built with a
+`dx` from the Gateway3B fork, which links the application identifier that the
+Keychain requires into the app. With an older `dx` the simulator reports
 `errSecMissingEntitlement` (`-34018`). This does not indicate that storage has
 fallen back to an insecure implementation: iOS storage still calls Keychain.
-Validate its set/get/list/remove round trip on a signed physical device.
 
 A physical device is also required for camera input, real microphone behavior,
 background audio under suspension, lock-screen controls, Sign in with Apple,

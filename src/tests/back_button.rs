@@ -38,6 +38,9 @@ fn ios_back_button_raises_the_same_event_from_an_edge_swipe() {
     assert!(swift.contains("g3nativeback"));
     assert!(swift.contains("cancelable: true"));
     assert!(swift.contains("webView.allowsBackForwardNavigationGestures = false"));
-    assert!(swift.contains("panGestureRecognizer.require(toFail: created)"));
+    // Every scrolling area of the page waits for it, not the page's own alone.
+    assert!(swift.contains("created.delegate = self"));
+    assert!(swift.contains("shouldBeRequiredToFailBy otherGestureRecognizer"));
+    assert!(swift.contains("otherGestureRecognizer === scrollView.panGestureRecognizer"));
     assert!(swift.contains("created.isEnabled = false"));
 }

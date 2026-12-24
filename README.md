@@ -671,13 +671,13 @@ will perform operations with it but never export it. That is what
 Tink in behind a library Google no longer maintains, and this module has no
 dependencies at all.
 
-An iOS Keychain app must be signed with an application identifier supplied by
-its provisioning profile. A Dioxus 0.7.9 `dx serve --ios` simulator bundle is
-ad-hoc signed without that identifier, so Keychain calls fail with
-`errSecMissingEntitlement` (`-34018`) even though the same API is available in
-the simulator. Validate storage in a provisioned device build. Adding a
-Keychain access group to an ad-hoc simulator bundle after it is built is not a
-substitute for provisioning and can make iOS reject the app at launch.
+An iOS Keychain app needs an application identifier. On a device its
+provisioning profile supplies it. In the simulator it has to be linked into the
+executable: a `dx` built from the Gateway3B fork does so, while an older one
+leaves it out, and every Keychain call then fails with
+`errSecMissingEntitlement` (`-34018`). Adding a Keychain access group to an
+ad-hoc simulator bundle after it is built is not a substitute and can make iOS
+reject the app at launch.
 
 Three things to know:
 

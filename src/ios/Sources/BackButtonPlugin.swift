@@ -23,7 +23,7 @@ import WebKit
  * edge swipes that should do nothing.
  */
 @objc(BackButtonPlugin)
-public class BackButtonPlugin: NSObject {
+public class BackButtonPlugin: NSObject, UIGestureRecognizerDelegate {
 
     /// Named for the crate rather than any one app, since the plugin does not
     /// know who is listening. Kept byte-identical to the Android script.
@@ -103,14 +103,32 @@ public class BackButtonPlugin: NSObject {
         )
         created.edges = .left
         created.isEnabled = false
+        created.delegate = self
         webView.addGestureRecognizer(created)
-        // A horizontally scrollable page would otherwise consume the swipe
-        // before the edge recognizer decides, the same way UIKit gives a
-        // navigation controller's pop gesture priority over content.
-        webView.scrollView.panGestureRecognizer.require(toFail: created)
         NSLog("[BackButtonPlugin] attached edge-pan recognizer to WKWebView")
         recognizer = created
         return created
+    }
+
+    /// A horizontally scrollable page would otherwise consume the swipe before
+    /// the edge recognizer decides, so scrolling waits for it, the same way
+    /// UIKit gives a navigation controller's pop gesture priority over content.
+    ///
+    /// Asked for each gesture rather than arranged once with
+    /// `require(toFail:)`: WebKit gives every scrolling area of the page a
+    /// scroll view of its own, and makes and drops them as the page changes. A
+    /// touch away from the edge fails this recognizer at once, so nothing else
+    /// waits.
+    public func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        guard gestureRecognizer === recognizer,
+            let scrollView = otherGestureRecognizer.view as? UIScrollView
+        else {
+            return false
+        }
+        return otherGestureRecognizer === scrollView.panGestureRecognizer
     }
 
     @objc
