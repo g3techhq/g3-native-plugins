@@ -13,6 +13,10 @@ thread_local! {
 const PERMISSION_DENIED: f64 = 1.0;
 
 pub(super) fn check() -> PermissionStatus {
+    #[cfg(feature = "hosted-page")]
+    if host::answers() {
+        return host::check();
+    }
     let state = crate::web::permission("geolocation");
     PermissionStatus {
         location: state,
@@ -30,6 +34,10 @@ pub(super) fn check() -> PermissionStatus {
 /// allows still waits on nothing: a slow or missing fix no longer holds
 /// the answer back.
 pub(super) async fn request() -> Result<PermissionStatus, String> {
+    #[cfg(feature = "hosted-page")]
+    if host::answers() {
+        return host::request().await;
+    }
     let any_fix = PositionOptions {
         enable_high_accuracy: false,
         timeout: 60_000,
@@ -82,6 +90,13 @@ pub(super) async fn request() -> Result<PermissionStatus, String> {
 }
 
 pub(super) async fn position(options: PositionOptions) -> Result<Position, String> {
+    #[cfg(feature = "hosted-page")]
+    if host::answers() {
+        LOCATING.with(|count| count.set(count.get() + 1));
+        let position = host::position(options).await;
+        LOCATING.with(|count| count.set(count.get().saturating_sub(1)));
+        return position;
+    }
     match locate(options).await {
         Ok(position) => {
             crate::web::record("geolocation", PermissionState::Granted);
@@ -152,4 +167,65 @@ fn code(error: &JsValue) -> Option<f64> {
     js_sys::Reflect::get(error, &"code".into())
         .ok()
         .and_then(|code| code.as_f64())
+}
+
+/// A page hosted by an iOS or macOS app: the app's own plugin answers. The
+/// WebView's Geolocation API would ask a second time, after the app, and in
+/// the name of the page's address ("127.0.0.1 would like to use your current
+/// location").
+#[cfg(feature = "hosted-page")]
+mod host {
+    use super::{PermissionStatus, Position, PositionOptions};
+    use serde::de::DeserializeOwned;
+    use serde_json::{Value, json};
+    use std::cell::RefCell;
+
+    thread_local! {
+        /// What the host last said, for a check that cannot wait.
+        static KNOWN: RefCell<Option<PermissionStatus>> = const { RefCell::new(None) };
+    }
+
+    /// Whether the host says it answers. One older than this does not, and its
+    /// page keeps to the browser's API.
+    pub(super) fn answers() -> bool {
+        crate::hosted::page::value("geolocation.native") == Some(Value::Bool(true))
+    }
+
+    /// Undecided until the host has answered the first check, as the
+    /// Permissions API is.
+    pub(super) fn check() -> PermissionStatus {
+        if let Some(known) = KNOWN.with_borrow(Clone::clone) {
+            return known;
+        }
+        KNOWN.set(Some(PermissionStatus::default()));
+        wasm_bindgen_futures::spawn_local(async {
+            let _ = permission("check").await;
+        });
+        PermissionStatus::default()
+    }
+
+    pub(super) async fn request() -> Result<PermissionStatus, String> {
+        permission("request").await
+    }
+
+    pub(super) async fn position(options: PositionOptions) -> Result<Position, String> {
+        ask("position", json!({ "options": options })).await
+    }
+
+    async fn permission(method: &str) -> Result<PermissionStatus, String> {
+        let status: PermissionStatus = ask(method, json!({})).await?;
+        KNOWN.set(Some(status.clone()));
+        Ok(status)
+    }
+
+    async fn ask<T: DeserializeOwned>(method: &str, args: Value) -> Result<T, String> {
+        let answer = crate::hosted::page::ask("geolocation", method, args)
+            .await
+            .ok_or("Geolocation failed: the app did not answer")?;
+        if let Some(error) = answer.get("error").and_then(Value::as_str) {
+            return Err(error.to_owned());
+        }
+        serde_json::from_value(answer)
+            .map_err(|error| format!("Failed to read the app's answer: {error}"))
+    }
 }

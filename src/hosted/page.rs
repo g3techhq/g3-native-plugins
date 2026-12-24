@@ -8,7 +8,10 @@
 //! `window.__g3host.app.plugins` when the page loads, and an event stream at
 //! `/__g3/events` after that.
 
-use std::{cell::RefCell, collections::VecDeque};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, VecDeque},
+};
 
 use serde_json::{Map, Value};
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
@@ -25,8 +28,8 @@ struct State {
     /// How each file handed over ended, by request id, for the ones the page
     /// still waits for.
     files: Map<String, Value>,
-    /// The same, for each biometric question.
-    biometrics: Map<String, Value>,
+    /// The same, for each question of the plugins in [`ASKED`].
+    answers: BTreeMap<&'static str, Map<String, Value>>,
     events: Option<web_sys::EventSource>,
 }
 
@@ -46,11 +49,14 @@ impl State {
             links: VecDeque::new(),
             auth_results: VecDeque::new(),
             files: Map::new(),
-            biometrics: Map::new(),
+            answers: BTreeMap::new(),
             events: None,
         }
     }
 }
+
+/// The plugins whose answers come down the event stream, each under its name.
+const ASKED: [&str; 2] = ["biometrics", "geolocation"];
 
 /// A value the host reported, such as `appearance.dark`.
 #[cfg_attr(
@@ -60,6 +66,7 @@ impl State {
         feature = "auth",
         feature = "biometrics",
         feature = "file-sharing",
+        feature = "geolocation",
         feature = "haptics",
         feature = "media",
         feature = "updater"
@@ -196,36 +203,47 @@ pub(crate) async fn hand_file(
     }
 }
 
-/// Asks the host for the device's owner, and waits for the answer's word. An
-/// empty one, which verifies nobody, if the host could not be asked.
-#[cfg(feature = "biometrics")]
-pub(crate) async fn ask_biometrics(method: &str, reason: &str, biometrics_only: bool) -> String {
+/// Asks the host one of `plugin`'s questions, and waits for its answer: `None`
+/// if the host could not be asked. The request itself ends at once; the answer
+/// comes down the event stream, since a person may take a minute.
+#[cfg(any(feature = "biometrics", feature = "geolocation"))]
+pub(crate) async fn ask(plugin: &'static str, method: &str, mut args: Value) -> Option<Value> {
+    /// Forgets the question, also when whoever asked stops waiting.
+    struct Question(&'static str, String);
+
+    impl Drop for Question {
+        fn drop(&mut self) {
+            STATE.with(|state| {
+                if let Some(answers) = state.borrow_mut().answers.get_mut(self.0) {
+                    answers.remove(&self.1);
+                }
+            });
+        }
+    }
+
     connect();
     let id = format!("{:x}", (js_sys::Math::random() * 9e15) as u64);
-    let mut listener = crate::notify::listen("biometrics", "result");
+    args["id"] = Value::String(id.clone());
+    let mut listener = crate::notify::listen(plugin, "result");
     STATE.with(|state| {
-        state
-            .borrow_mut()
-            .biometrics
-            .insert(id.clone(), Value::Null)
+        let mut state = state.borrow_mut();
+        let answers = state.answers.entry(plugin).or_default();
+        answers.insert(id.clone(), Value::Null);
     });
-    let args = serde_json::json!({
-        "id": id,
-        "reason": reason,
-        "biometrics_only": biometrics_only,
-    });
-    let accepted = post(&format!("/__g3/native/biometrics/{method}"), &args)
+    let question = Question(plugin, id);
+    let accepted = post(&format!("/__g3/native/{plugin}/{method}"), &args)
         .await
         .is_some_and(|response| response.ok());
+    if !accepted {
+        return None;
+    }
     loop {
-        let answer = STATE.with(|state| state.borrow().biometrics.get(&id).cloned());
-        if !accepted || !matches!(answer, Some(Value::Null)) {
-            STATE.with(|state| state.borrow_mut().biometrics.remove(&id));
-            return answer
-                .as_ref()
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_owned();
+        let answer = STATE.with(|state| {
+            let state = state.borrow();
+            state.answers.get(plugin)?.get(&question.1).cloned()
+        });
+        if !matches!(answer, Some(Value::Null)) {
+            return answer;
         }
         listener.changed().await;
     }
@@ -276,13 +294,17 @@ fn connect() {
                             _ => Some(Err(result.get("error")?.as_str()?.to_owned())),
                         }));
                 }
-                if let Some(answers) = message.get("biometrics").and_then(Value::as_object) {
-                    for (id, answer) in answers {
-                        if let Some(waiting) = state.biometrics.get_mut(id)
+                for plugin in ASKED {
+                    let answers = message.get(plugin).and_then(Value::as_object);
+                    for (id, answer) in answers.into_iter().flatten() {
+                        if let Some(waiting) = state
+                            .answers
+                            .get_mut(plugin)
+                            .and_then(|asked| asked.get_mut(id))
                             && waiting.is_null()
                         {
                             *waiting = answer.clone();
-                            wakes.push(("biometrics".into(), "result".into()));
+                            wakes.push((plugin.into(), "result".into()));
                         }
                     }
                 }

@@ -47,6 +47,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `geolocation` in a page hosted by an iOS or macOS app: the page asks the app,
+  so the person sees the app's own question and nothing else. The WebView asked
+  a second time, in the name of the page's address ("127.0.0.1 would like to use
+  your current location"). Use `Geolocation` there, not `navigator.geolocation`.
 - `file-sharing` (iOS): the share sheet's file was gone before anyone had
   chosen. iOS puts the sheet up some time after it is asked to, which was taken
   for a refusal, so `share_file` answered `Err` and removed the file; "Save to

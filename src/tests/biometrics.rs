@@ -48,10 +48,17 @@ fn both_phones_answer_in_the_words_rust_reads() {
 fn a_hosted_page_and_its_host_agree_on_the_question() {
     let page = include_str!("../hosted/page.rs");
     let host = include_str!("../hosted/host.rs");
-    for key in ["id", "reason", "biometrics_only"] {
-        assert!(page.contains(&format!("\"{key}\":")));
+    let asked = include_str!("../biometrics/mod.rs");
+    for key in ["reason", "biometrics_only"] {
+        assert!(asked.contains(&format!("\"{key}\": prompt.{key}")));
         assert!(host.contains(&format!("args, \"{key}\"")));
     }
-    assert!(page.contains("message.get(\"biometrics\")"));
-    assert!(host.contains("message[\"biometrics\"]"));
+    assert!(page.contains("args[\"id\"] ="));
+    assert!(host.contains("args, \"id\""));
+    // The page takes the answer from under the name the host sends it by.
+    assert!(asked.contains("hosted::page::ask(\"biometrics\", method, args)"));
+    assert!(host.contains("answer(\"biometrics\", id,"));
+    assert!(page.contains("const ASKED: [&str; 2] = [\"biometrics\","));
+    assert!(page.contains("message.get(plugin)"));
+    assert!(host.contains("message[*plugin] ="));
 }

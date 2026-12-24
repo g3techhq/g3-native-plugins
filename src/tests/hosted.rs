@@ -75,3 +75,31 @@ fn a_desktop_host_leaves_media_to_the_page() {
         forwards
     );
 }
+
+/// An iPhone or a Mac answers its page's location questions itself, since the
+/// WebView would ask again in the name of the page's address. Every method the
+/// page calls is one the host knows.
+#[test]
+fn an_apple_host_answers_for_the_location() {
+    let host = production_source(include_str!("../hosted/host.rs"));
+    let page = include_str!("../geolocation/web.rs");
+    assert!(host.contains(
+        "#[cfg(all(feature = \"geolocation\", any(target_os = \"ios\", target_os = \"macos\")))]\n    values.insert(\"geolocation.native\".into(), json!(true));"
+    ));
+    assert!(page.contains("value(\"geolocation.native\") == Some(Value::Bool(true))"));
+    for method in ["check", "request", "position"] {
+        assert!(
+            host.contains(&format!("\"{method}\" => Question::")),
+            "{method}"
+        );
+        assert!(page.contains(&format!("(\"{method}\"")), "{method}");
+    }
+    let bridge = include_str!("../hosted/page.rs");
+    for plugin in ["biometrics", "geolocation"] {
+        assert!(bridge.contains(&format!("\"{plugin}\"")), "{plugin}");
+        assert!(
+            host.contains(&format!("if plugin == \"{plugin}\"")),
+            "{plugin}"
+        );
+    }
+}

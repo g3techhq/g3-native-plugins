@@ -12,6 +12,9 @@
 //!   answers once it is ready to be shown.
 //! - `POST /__g3/native/biometrics/{method}` asks for the owner, and answers down
 //!   the event stream, since a person may take a minute.
+//! - `POST /__g3/native/geolocation/{method}` does the same for the location, on
+//!   iOS and macOS, where the WebView would ask in the name of the page's own
+//!   address after the app has asked in its own.
 //! - `GET /__g3/events` is a server-sent event stream: the values the page
 //!   reads synchronously, whenever they change, links the app was opened
 //!   with, each sign-in's answer, and how each file ended. The host learns of those from the
@@ -160,6 +163,9 @@ pub fn startup() -> Value {
         "biometrics.supported".into(),
         json!(crate::Biometrics::new().is_supported()),
     );
+    // Elsewhere the WebView's own Geolocation API asks as the app, and once.
+    #[cfg(all(feature = "geolocation", any(target_os = "ios", target_os = "macos")))]
+    values.insert("geolocation.native".into(), json!(true));
     #[cfg(feature = "haptics")]
     values.insert(
         "haptics.supported".into(),
@@ -218,6 +224,13 @@ async fn command(
     #[cfg(feature = "biometrics")]
     if plugin == "biometrics" {
         return match ask_biometrics(&method, &args) {
+            Ok(()) => StatusCode::NO_CONTENT.into_response(),
+            Err(error) => (StatusCode::UNPROCESSABLE_ENTITY, error).into_response(),
+        };
+    }
+    #[cfg(feature = "geolocation")]
+    if plugin == "geolocation" {
+        return match ask_geolocation(&method, &args) {
             Ok(()) => StatusCode::NO_CONTENT.into_response(),
             Err(error) => (StatusCode::UNPROCESSABLE_ENTITY, error).into_response(),
         };
@@ -420,12 +433,71 @@ fn sign_in(method: &str, args: &Value) -> Result<(), String> {
 }
 
 /// Answers a page may still be missing. One prompt is open at a time.
-#[cfg(feature = "biometrics")]
+#[cfg(any(feature = "biometrics", feature = "geolocation"))]
 const REPEATED_ANSWERS: usize = 8;
 
-/// Ask for the device's owner, and send the answer down the event stream
-/// under the page's request id. Repeated like the files' answers, since a page
-/// can lose the stream behind the prompt.
+/// Sends `answer` down the event stream under the page's request id. Repeated
+/// like the files' answers, since a page can lose the stream behind a prompt.
+#[cfg(any(feature = "biometrics", feature = "geolocation"))]
+fn answer(plugin: &'static str, id: String, answer: Value) {
+    let watcher = watcher();
+    {
+        let mut answers = watcher
+            .answers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let answers = answers.entry(plugin).or_default();
+        answers.push_back((id, answer));
+        if answers.len() > REPEATED_ANSWERS {
+            answers.pop_front();
+        }
+    }
+    watcher.changed.send_modify(|version| *version += 1);
+}
+
+/// Read, or ask for, the permission or the position, and [`answer`]: what the
+/// plugin returned as JSON, or `{"error"}`.
+#[cfg(feature = "geolocation")]
+fn ask_geolocation(method: &str, args: &Value) -> Result<(), String> {
+    enum Question {
+        Check,
+        Request,
+        Position(crate::PositionOptions),
+    }
+
+    let question = match method {
+        "check" => Question::Check,
+        "request" => Question::Request,
+        "position" => Question::Position(
+            serde_json::from_value(args["options"].clone())
+                .map_err(|error| format!("geolocation: {error}"))?,
+        ),
+        _ => return Err(format!("geolocation has no {method}")),
+    };
+    let id = text(args, "id");
+    tokio::spawn(async move {
+        let geolocation = crate::Geolocation::new();
+        let found = match question {
+            Question::Check => geolocation.check_permissions().map(|state| json!(state)),
+            Question::Request => geolocation
+                .request_permissions()
+                .await
+                .map(|state| json!(state)),
+            Question::Position(options) => geolocation
+                .current_position(options)
+                .await
+                .map(|position| json!(position)),
+        };
+        answer(
+            "geolocation",
+            id,
+            found.unwrap_or_else(|error| json!({ "error": error })),
+        );
+    });
+    Ok(())
+}
+
+/// Ask for the device's owner, and [`answer`] with the word for how it went.
 #[cfg(feature = "biometrics")]
 fn ask_biometrics(method: &str, args: &Value) -> Result<(), String> {
     let authenticate = match method {
@@ -437,24 +509,13 @@ fn ask_biometrics(method: &str, args: &Value) -> Result<(), String> {
     let prompt = crate::biometrics::prompt(text(args, "reason"), flag(args, "biometrics_only"));
     tokio::spawn(async move {
         let biometrics = crate::Biometrics::new();
-        let answer = if authenticate {
+        let verified = if authenticate {
             biometrics.authenticate(prompt).await
         } else {
             biometrics.check(&prompt).await
         };
-        let answer = Value::String(crate::biometrics::write_answer(&answer));
-        let watcher = watcher();
-        {
-            let mut answers = watcher
-                .biometrics
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            answers.push_back((id, answer));
-            if answers.len() > REPEATED_ANSWERS {
-                answers.pop_front();
-            }
-        }
-        watcher.changed.send_modify(|version| *version += 1);
+        let word = crate::biometrics::write_answer(&verified);
+        answer("biometrics", id, Value::String(word));
     });
     Ok(())
 }
@@ -466,10 +527,10 @@ struct Watcher {
     links: Mutex<VecDeque<String>>,
     /// Sign-in results, each for one page to take once.
     auth: Mutex<VecDeque<Value>>,
-    /// The last biometric answers, by the page's request id, sent again with
-    /// every message.
-    #[cfg(feature = "biometrics")]
-    biometrics: Mutex<VecDeque<(String, Value)>>,
+    /// The last answers of the plugins the page asks, by plugin and the page's
+    /// request id, sent again with every message.
+    #[cfg(any(feature = "biometrics", feature = "geolocation"))]
+    answers: Mutex<std::collections::BTreeMap<&'static str, VecDeque<(String, Value)>>>,
     /// How the last files ended, by the page's request id. Sent again with
     /// every message, since a page can lose the stream behind a sheet.
     #[cfg(feature = "file-sharing")]
@@ -490,8 +551,8 @@ fn watcher() -> &'static Watcher {
             changed: watch::channel(0).0,
             links: Mutex::new(VecDeque::new()),
             auth: Mutex::new(VecDeque::new()),
-            #[cfg(feature = "biometrics")]
-            biometrics: Mutex::new(VecDeque::new()),
+            #[cfg(any(feature = "biometrics", feature = "geolocation"))]
+            answers: Mutex::default(),
             #[cfg(feature = "file-sharing")]
             files: Mutex::new(VecDeque::new()),
         }
@@ -550,16 +611,18 @@ async fn events() -> Sse<impl futures_util::Stream<Item = Result<Event, Infallib
                 .collect();
             #[allow(
                 unused_mut,
-                reason = "Only the biometrics and file-sharing plugins add to it."
+                reason = "Only the biometrics, geolocation and file-sharing plugins add to it."
             )]
             let mut message = json!({ "values": values(), "links": links, "auth": auth });
-            #[cfg(feature = "biometrics")]
+            #[cfg(any(feature = "biometrics", feature = "geolocation"))]
             {
                 let answers = watcher
-                    .biometrics
+                    .answers
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner);
-                message["biometrics"] = Value::Object(answers.iter().cloned().collect());
+                for (plugin, answers) in &*answers {
+                    message[*plugin] = Value::Object(answers.iter().cloned().collect());
+                }
             }
             #[cfg(feature = "file-sharing")]
             {

@@ -1027,6 +1027,10 @@ waiting for the fix; when the browser already has an answer it returns at once.
 its first read says `Prompt` until the browser has answered. Each request
 there runs on its own rather than replacing the one in flight.
 
+A page hosted by an iOS or macOS app asks the app, through this same plugin.
+`navigator.geolocation` works in that page too, but its WebView asks a second
+question in the name of the page's address ("127.0.0.1").
+
 On Windows the same calls use the Windows location service. Windows does not
 prompt a desktop app: the answer is the "Let desktop apps access your
 location" switch in Settings > Privacy & security > Location, which

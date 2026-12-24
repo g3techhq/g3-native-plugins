@@ -256,10 +256,18 @@ mod platform {
         if !super::Biometrics.is_supported() {
             return Err(BiometricError::Unavailable);
         }
-        let answer =
-            crate::hosted::page::ask_biometrics(method, &prompt.reason, prompt.biometrics_only)
-                .await;
-        read_answer(&answer)
+        let args = serde_json::json!({
+            "reason": prompt.reason,
+            "biometrics_only": prompt.biometrics_only,
+        });
+        let answer = crate::hosted::page::ask("biometrics", method, args).await;
+        // No answer verifies nobody.
+        read_answer(
+            answer
+                .as_ref()
+                .and_then(|word| word.as_str())
+                .unwrap_or_default(),
+        )
     }
 }
 

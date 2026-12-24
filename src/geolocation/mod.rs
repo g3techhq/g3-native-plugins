@@ -149,7 +149,9 @@ pub enum LocationState {
 ///
 /// In a browser the same calls use the Geolocation API (`navigator.geolocation`)
 /// and the Permissions API, so one call site serves the web build too. The
-/// browser shows its own prompt, and only over HTTPS (or `localhost`).
+/// browser shows its own prompt, and only over HTTPS (or `localhost`). A page
+/// hosted by an iOS or macOS app asks the app instead, whose prompt is the only
+/// one, so there use these calls rather than `navigator.geolocation`.
 /// On Windows the same calls use the Windows location service, under the
 /// "Let desktop apps access your location" setting; on macOS CoreLocation,
 /// whose usage string `dx` writes from `[permissions] location`; on Linux
