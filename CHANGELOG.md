@@ -55,6 +55,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   chosen. iOS puts the sheet up some time after it is asked to, which was taken
   for a refusal, so `share_file` answered `Err` and removed the file; "Save to
   Files" then did nothing.
+- `media` (iOS): `set_orientation` waits while the page enters or leaves full
+  screen. Asked for on `fullscreenchange`, as pages do, the turn came in the
+  middle of WebKit's animation and left a landscape screen with an upright page,
+  most of the video off the screen.
 - `back-button` (iOS): the swipe from the left edge did nothing where something
   that scrolls sideways reaches that edge, such as a strip of cards. The strip
   took the swipe; now it waits, as iOS lists do.

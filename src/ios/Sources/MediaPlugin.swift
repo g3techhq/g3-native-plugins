@@ -35,6 +35,7 @@ public class MediaPlugin: NSObject {
     private var sessionConfigured = false
     private var playbackActive = false
     private var playbackTitle = ""
+    private var fullscreenObservation: NSKeyValueObservation?
 
     /// Claim the audio session and mark the DOM as running inside the iOS app.
     ///
@@ -128,9 +129,11 @@ public class MediaPlugin: NSObject {
                 case "portrait": mask = .portrait
                 default: mask = .all
                 }
-                Self.topViewController()?.setNeedsUpdateOfSupportedInterfaceOrientations()
-                Self.activeScene()?.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { error in
-                    NSLog("[MediaPlugin] orientation request refused: \(error.localizedDescription)")
+                self.afterFullscreenChange {
+                    Self.topViewController()?.setNeedsUpdateOfSupportedInterfaceOrientations()
+                    Self.activeScene()?.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { error in
+                        NSLog("[MediaPlugin] orientation request refused: \(error.localizedDescription)")
+                    }
                 }
             } else {
                 let value: Int
@@ -143,6 +146,34 @@ public class MediaPlugin: NSObject {
                 UIViewController.attemptRotationToDeviceOrientation()
             }
         }
+    }
+
+    /// Run `action` once the page is neither entering nor leaving full screen,
+    /// in place of an earlier one still waiting.
+    ///
+    /// A page asks for landscape on `fullscreenchange`, while WebKit still
+    /// animates its full-screen window. A rotation then leaves the page at a
+    /// wrong size, most of it off the screen, until full screen ends.
+    @available(iOS 16.0, *)
+    private func afterFullscreenChange(_ action: @escaping () -> Void) {
+        fullscreenObservation = nil
+        guard let webView = Self.findWebView(), Self.isChangingFullscreen(webView) else {
+            action()
+            return
+        }
+        fullscreenObservation = webView.observe(\.fullscreenState) { [weak self] webView, _ in
+            DispatchQueue.main.async {
+                guard let self, self.fullscreenObservation != nil,
+                      !Self.isChangingFullscreen(webView) else { return }
+                self.fullscreenObservation = nil
+                action()
+            }
+        }
+    }
+
+    @available(iOS 16.0, *)
+    private static func isChangingFullscreen(_ webView: WKWebView) -> Bool {
+        webView.fullscreenState == .enteringFullscreen || webView.fullscreenState == .exitingFullscreen
     }
 
     /// Start or stop background playback and its lock-screen presence.
@@ -375,9 +406,11 @@ public class MediaPlugin: NSObject {
         return current
     }
 
+    /// The page's WebView, which WebKit moves to a window of its own while an
+    /// element is full screen.
     private static func findWebView() -> WKWebView? {
-        guard let window = keyWindow() else { return nil }
-        return findWebView(in: window)
+        let windows = [keyWindow()].compactMap { $0 } + (activeScene()?.windows ?? [])
+        return windows.lazy.compactMap { findWebView(in: $0) }.first
     }
 
     private static func findWebView(in view: UIView) -> WKWebView? {

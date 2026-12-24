@@ -19,6 +19,8 @@ fn ios_media_plugin_owns_background_audio_and_lock_screen_controls() {
     assert!(swift.contains("notifyOthersOnDeactivation"));
     assert!(swift.contains("webkitSetPresentationMode"));
     assert!(swift.contains("requestGeometryUpdate"));
+    // A rotation while WebKit opens or closes full screen breaks the layout.
+    assert!(swift.contains("self.afterFullscreenChange {"));
     // Same duplicate-event guard as Android, for the same audible reason.
     assert!(swift.contains("if !wasActive || titleChanged"));
     assert!(swift.contains("__g3PlaybackIntent"));
