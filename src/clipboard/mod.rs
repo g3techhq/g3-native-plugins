@@ -249,6 +249,19 @@ mod tests {
     #[test]
     #[ignore = "opens the share sheet on screen"]
     fn windows_share_sheet_opens_from_the_active_window() {
+        share_sheet_opens(false);
+    }
+
+    /// The same from a thread without a window, as a hosted page's calls are.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "opens the share sheet on screen"]
+    fn windows_share_sheet_opens_from_another_thread() {
+        share_sheet_opens(true);
+    }
+
+    #[cfg(windows)]
+    fn share_sheet_opens(from_another_thread: bool) {
         use std::time::{Duration, Instant};
         use windows::{
             Win32::{
@@ -333,7 +346,14 @@ mod tests {
             );
 
             let clipboard = Clipboard::new();
-            let shared = now(clipboard.share("A video\nhttps://youtu.be/dQw4w9WgXcQ".to_string()));
+            let text = "A video\nhttps://youtu.be/dQw4w9WgXcQ".to_string();
+            let mut elsewhere = None;
+            let mut shared = Ok(());
+            if from_another_thread {
+                elsewhere = Some(std::thread::spawn(move || now(clipboard.share(text))));
+            } else {
+                shared = now(clipboard.share(text));
+            }
 
             // The sheet asks for its data through the message loop.
             let until = Instant::now() + Duration::from_secs(8);
@@ -346,6 +366,9 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(15));
             }
             let _ = DestroyWindow(window);
+            if let Some(elsewhere) = elsewhere {
+                shared = elsewhere.join().expect("the sharing thread");
+            }
             shared.expect("the share sheet opened");
             // Windows asks for the data only once the sheet is on screen.
             assert!(

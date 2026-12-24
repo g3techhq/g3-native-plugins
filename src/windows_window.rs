@@ -8,6 +8,100 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::BOOL;
 
+/// Runs `job` on the thread that made `window` and waits for its answer. A
+/// hosted app's plugin calls come in on another thread, and what Windows opens
+/// over a window belongs to the window's own.
+///
+/// The job is posted, not sent: Windows refuses COM calls to other processes
+/// from inside a sent message.
+#[cfg(feature = "clipboard")]
+pub(crate) fn on_window_thread<R: Send + 'static>(
+    window: HWND,
+    job: impl FnOnce() -> R + Send + 'static,
+) -> Result<R, String> {
+    use std::sync::{PoisonError, atomic, mpsc};
+    use windows::Win32::Foundation::WPARAM;
+    use windows::Win32::System::Threading::GetCurrentThreadId;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        PostThreadMessageW, SetWindowsHookExW, UnhookWindowsHookEx, WH_GETMESSAGE,
+    };
+
+    static NEXT: atomic::AtomicUsize = atomic::AtomicUsize::new(1);
+
+    // SAFETY: any window handle may be asked about; a dead one answers 0.
+    let thread = unsafe { GetWindowThreadProcessId(window, None) };
+    // SAFETY: no arguments.
+    if thread == unsafe { GetCurrentThreadId() } {
+        return Ok(job());
+    }
+    let id = NEXT.fetch_add(1, atomic::Ordering::Relaxed);
+    let (answer, answered) = mpsc::channel();
+    let jobs = || JOBS.lock().unwrap_or_else(PoisonError::into_inner);
+    jobs().push((
+        id,
+        Box::new(move || {
+            let _ = answer.send(job());
+        }),
+    ));
+    // SAFETY: `run_job` has the signature the hook wants, and only runs on that
+    // thread of this process. The hook comes off again below.
+    let ran =
+        unsafe { SetWindowsHookExW(WH_GETMESSAGE, Some(run_job), None, thread) }.and_then(|hook| {
+            // SAFETY: a message with no pointers in it.
+            let posted = unsafe { PostThreadMessageW(thread, RUN_JOB, WPARAM(id), LPARAM(0)) }
+                .map(|()| answered.recv_timeout(std::time::Duration::from_secs(5)));
+            // SAFETY: the hook made above.
+            let _ = unsafe { UnhookWindowsHookEx(hook) };
+            posted
+        });
+    // Still there if the window's thread never came for it.
+    jobs().retain(|(waiting, _)| *waiting != id);
+    match ran {
+        Ok(Ok(result)) => Ok(result),
+        Ok(Err(_)) => Err("The app window did not answer".to_string()),
+        Err(error) => Err(error.message()),
+    }
+}
+
+/// `WM_APP` and a number of our own; only looked at on messages without a window.
+#[cfg(feature = "clipboard")]
+const RUN_JOB: u32 = 0x8000 + 0x673;
+
+/// A job for a window's thread, and the id its message names it by.
+#[cfg(feature = "clipboard")]
+type WindowJob = (usize, Box<dyn FnOnce() + Send>);
+
+#[cfg(feature = "clipboard")]
+static JOBS: std::sync::Mutex<Vec<WindowJob>> = std::sync::Mutex::new(Vec::new());
+
+#[cfg(feature = "clipboard")]
+unsafe extern "system" fn run_job(
+    code: i32,
+    wparam: windows::Win32::Foundation::WPARAM,
+    lparam: LPARAM,
+) -> windows::Win32::Foundation::LRESULT {
+    use windows::Win32::UI::WindowsAndMessaging::{CallNextHookEx, HC_ACTION, MSG};
+
+    if code == HC_ACTION as i32 {
+        // SAFETY: for `HC_ACTION`, Windows passes the message being read.
+        let message = unsafe { &*(lparam.0 as *const MSG) };
+        if message.message == RUN_JOB && message.hwnd.is_invalid() {
+            let job = {
+                let mut jobs = JOBS
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let at = jobs.iter().position(|(id, _)| *id == message.wParam.0);
+                at.map(|at| jobs.remove(at).1)
+            };
+            if let Some(job) = job {
+                job();
+            }
+        }
+    }
+    // SAFETY: passes on what Windows gave this hook.
+    unsafe { CallNextHookEx(None, code, wparam, lparam) }
+}
+
 /// This process's window in front, else its topmost visible one. A minimised
 /// window counts as visible.
 pub(crate) fn main_window() -> Option<HWND> {

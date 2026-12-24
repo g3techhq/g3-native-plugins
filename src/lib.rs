@@ -101,7 +101,14 @@ mod windows_version;
 #[cfg(all(windows, any(feature = "deep-links", feature = "notifications")))]
 mod windows_registry;
 
-#[cfg(all(windows, any(feature = "biometrics", feature = "notifications")))]
+#[cfg(all(
+    windows,
+    any(
+        feature = "biometrics",
+        feature = "clipboard",
+        feature = "notifications"
+    )
+))]
 mod windows_window;
 
 #[cfg(feature = "app-info")]

@@ -1,7 +1,10 @@
 use windows::{
     ApplicationModel::DataTransfer::{DataRequestedEventArgs, DataTransferManager},
     Foundation::TypedEventHandler,
-    Win32::UI::{Input::KeyboardAndMouse::GetActiveWindow, Shell::IDataTransferManagerInterop},
+    Win32::{
+        Foundation::HWND,
+        UI::{Input::KeyboardAndMouse::GetActiveWindow, Shell::IDataTransferManagerInterop},
+    },
     core::{HSTRING, Ref, factory},
 };
 
@@ -12,9 +15,25 @@ thread_local! {
     pub(super) static SHEET: std::cell::RefCell<ShareSheet> = std::cell::RefCell::default();
 }
 
-/// Opens the sheet for the calling thread's active window.
+/// Opens the sheet over the app's window, on that window's thread.
+///
+/// An event handler of a native app is on that thread already, and its active
+/// window is the one the click came from. A hosted page's call is not: it comes
+/// in on the plugins' thread, which has no window of its own.
 pub(super) fn show(text: String) -> Result<(), String> {
-    SHEET.with_borrow_mut(|sheet| sheet.show(text))
+    // SAFETY: no arguments; it reads the calling thread's state.
+    let active = unsafe { GetActiveWindow() };
+    let window = if active.is_invalid() {
+        crate::windows_window::main_window()
+            .ok_or_else(|| "There is no window to share from".to_string())?
+    } else {
+        active
+    };
+    // A handle is only a number; as a pointer it could not change threads.
+    let handle = window.0 as usize;
+    crate::windows_window::on_window_thread(window, move || {
+        SHEET.with_borrow_mut(|sheet| sheet.show(HWND(handle as *mut _), text))
+    })?
 }
 
 #[derive(Default)]
@@ -26,14 +45,7 @@ pub(super) struct ShareSheet {
 }
 
 impl ShareSheet {
-    pub(super) fn show(&mut self, text: String) -> Result<(), String> {
-        // Event handlers run on the UI thread, where the active window is
-        // the one the click came from.
-        // SAFETY: no arguments; it reads the calling thread's state.
-        let window = unsafe { GetActiveWindow() };
-        if window.is_invalid() {
-            return Err("There is no window to share from".to_string());
-        }
+    fn show(&mut self, window: HWND, text: String) -> Result<(), String> {
         let interop =
             factory::<DataTransferManager, IDataTransferManagerInterop>().map_err(describe)?;
         // SAFETY: `window` is a live top-level window of this thread.

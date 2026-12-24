@@ -45,6 +45,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `SystemAppearance.dark()`), since a handle holds nothing. `new()` and
   `Default` still give the same handle.
 
+### Fixed
+
+- `clipboard`: `share` in a hosted Windows app. It failed with "There is no window
+  to share from", because a page's calls run on a thread without one; the Share
+  sheet now opens over the app's window, on that window's thread.
+
 ## [0.7.1] - 2026-12-17
 
 ### Fixed
