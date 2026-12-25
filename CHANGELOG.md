@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.7.2] - 2026-12-25
+
 ### Added
 
 - `location-recorder`: an always-on location recorder for Android

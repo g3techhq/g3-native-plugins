@@ -1,6 +1,6 @@
 [package]
 name = "g3-native-plugins"
-version = "0.7.1"
+version = "0.7.2"
 
 edition = "2024"
 description = "Native plugins for apps built with Dioxus's dx: mobile permissions, auth, storage, purchases, media, notifications, self-updates, deep links, and platform integration."
